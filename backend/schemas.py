@@ -8,11 +8,16 @@ frontend'deki `mock.js` de aynı yapıyı kullanır.
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 FlightStatus = Literal["SCHEDULED", "DELAYED", "CANCELLED", "COMPLETED"]
 SeatStatus = Literal["AVAILABLE", "LOCKED", "BOOKED"]
 SeatClass = Literal["BUSINESS", "ECONOMY"]
+UserRole = Literal["USER", "ADMIN"]
+
+# Veritabanındaki CHECK kuralı ile aynı
+EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+PHONE_PATTERN = r"^\+?[0-9 ()-]{10,20}$"
 
 
 class ErrorDetail(BaseModel):
@@ -68,10 +73,14 @@ class Seat(BaseModel):
 
 
 class LockRequest(BaseModel):
-    session_id: str = Field(
+    session_id: Optional[str] = Field(
+        default=None,
         min_length=1,
         max_length=100,
-        description="Koltuğu tutan oturum. Giriş sistemi eklenene kadar istemci üretir (örn. UUID).",
+        description=(
+            "Giriş yapılmadıysa koltuğu tutan oturum (istemci üretir, örn. UUID). "
+            "Giriş yapılmışsa (Bearer token) yok sayılır, kilit kullanıcıya bağlanır."
+        ),
         examples=["3f1c9e2a-7b4d-4c1e-9a77-1d2b3c4d5e6f"],
     )
     expected_version: Optional[int] = Field(
@@ -115,3 +124,75 @@ class Booking(BaseModel):
     seat_class: SeatClass
     total_price: float
     created_at: datetime
+
+
+class BookingCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    seat_id: int = Field(gt=0, description="Önceden kilitlenmiş (POST /api/seats/{id}/lock) koltuk")
+    session_id: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description=(
+            "Koltuk giriş yapılmadan önce kilitlendiyse o kilidin session_id değeri. "
+            "Giriş yaptıktan sonra kilitlendiyse gerekmez."
+        ),
+    )
+    passenger_first_name: str = Field(min_length=1, max_length=100, examples=["Ahmet"])
+    passenger_last_name: str = Field(min_length=1, max_length=100, examples=["Yılmaz"])
+    passenger_identity_number: str = Field(
+        pattern=r"^[A-Za-z0-9]{5,20}$",
+        description="TC kimlik veya pasaport numarası",
+        examples=["12345678901"],
+    )
+    passenger_email: str = Field(max_length=150, pattern=EMAIL_PATTERN, examples=["ahmet.yilmaz@example.com"])
+    passenger_phone: str = Field(pattern=PHONE_PATTERN, examples=["+905551112233"])
+
+
+# --- Kimlik doğrulama --------------------------------------------------------
+
+class User(BaseModel):
+    id: int
+    first_name: str
+    last_name: str
+    email: str
+    phone: Optional[str] = None
+    role: UserRole
+    created_at: datetime
+
+
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    first_name: str = Field(min_length=1, max_length=100, examples=["Ayşe"])
+    last_name: str = Field(min_length=1, max_length=100, examples=["Demir"])
+    email: str = Field(max_length=150, pattern=EMAIL_PATTERN, examples=["ayse.demir@example.com"])
+    password: str = Field(min_length=8, description="En az 8 karakter, en az bir harf ve bir rakam", examples=["Sifre1234"])
+    phone: Optional[str] = Field(default=None, pattern=PHONE_PATTERN, examples=["+905551234567"])
+
+    @field_validator("email")
+    @classmethod
+    def lower_email(cls, value: str) -> str:
+        return value.lower()
+
+    @field_validator("password")
+    @classmethod
+    def password_rules(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:  # bcrypt sınırı
+            raise ValueError("Şifre en fazla 72 bayt olabilir")
+        if not any(ch.isalpha() for ch in value) or not any(ch.isdigit() for ch in value):
+            raise ValueError("Şifre en az bir harf ve bir rakam içermeli")
+        return value
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=150, examples=["ahmet.yilmaz@example.com"])
+    password: str = Field(min_length=1, max_length=200, examples=["Test1234!"])
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int = Field(description="Token'ın geçerlilik süresi (saniye)")
+    user: User

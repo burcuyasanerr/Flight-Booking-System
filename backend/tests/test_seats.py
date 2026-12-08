@@ -68,7 +68,15 @@ def test_lock_errors(client):
     assert client.delete("/api/seats/999999/lock", params={"session_id": "user-a"}).status_code == 404
 
     assert client.post("/api/seats/1/lock", json={"session_id": ""}).status_code == 422
-    assert client.post("/api/seats/1/lock", json={}).status_code == 422
+
+    no_owner = client.post("/api/seats/1/lock", json={})
+    assert no_owner.status_code == 422
+    assert no_owner.json()["detail"]["code"] == "SESSION_REQUIRED"
+    assert client.post("/api/seats/1/lock").json()["detail"]["code"] == "SESSION_REQUIRED"
+
+    fake_user = client.post("/api/seats/1/lock", json={"session_id": "user:1"})
+    assert fake_user.status_code == 422
+    assert fake_user.json()["detail"]["code"] == "INVALID_SESSION_ID"
 
 
 @pytest.mark.usefixtures("fresh_db")
@@ -91,3 +99,23 @@ def test_only_one_of_concurrent_requests_wins(client, use_version):
 
     assert codes.count(200) == 1
     assert codes.count(409) == users - 1
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_logged_in_lock_belongs_to_user(client, ahmet):
+    sid = seat_id(client, 1, "4A")
+
+    locked = client.post(f"/api/seats/{sid}/lock", json={"session_id": "ignored"}, headers=ahmet)
+    assert locked.status_code == 200
+    assert locked.json()["session_id"] == "user:1"
+
+    # Anonim bir oturum, kullanıcının kilidini bırakamaz
+    assert client.delete(f"/api/seats/{sid}/lock", params={"session_id": "ignored"}).status_code == 409
+    released = client.delete(f"/api/seats/{sid}/lock", headers=ahmet)
+    assert released.status_code == 200
+
+
+def test_invalid_token_is_rejected_on_lock(client):
+    response = client.post("/api/seats/1/lock", json={"session_id": "x"}, headers={"Authorization": "Bearer bozuk"})
+    assert response.status_code == 401
+    assert response.json()["detail"]["code"] == "INVALID_TOKEN"
