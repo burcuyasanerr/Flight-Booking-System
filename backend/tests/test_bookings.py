@@ -333,3 +333,13 @@ def test_purchase_returns_downloadable_pdf_url(client, ahmet):
     pdf = client.get(booking["pdf_url"])
     assert pdf.status_code == 200
     assert pdf.headers["content-disposition"] == f'attachment; filename="bilet_{booking["pnr_code"]}.pdf"'
+
+
+def test_limiter_disabled_when_max_attempts_is_zero():
+    """PNR_MAX_FAILED_ATTEMPTS=0 sınırı kapatır; hata vermemeli."""
+    from backend.rate_limit import FailedAttemptLimiter
+
+    limiter = FailedAttemptLimiter(max_attempts=0, window_seconds=60)
+    assert limiter.retry_after("ip") is None
+    limiter.record_failure("ip")
+    assert limiter.retry_after("ip") is None

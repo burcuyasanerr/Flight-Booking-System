@@ -113,9 +113,9 @@ Başka birinin oturumuyla tutulan koltuk devralınamaz.
 
 **PNR sorgusunda hatalı deneme sınırı:** Aynı istemci (IP adresi) 15 dakika içinde 5 kez
 yanlış PNR/soyad denerse (`404`), sorgu ve PDF indirme geçici olarak `429 TOO_MANY_ATTEMPTS`
-döner; `Retry-After` başlığı kaç saniye beklenmesi gerektiğini söyler. Doğru sorgular ve
+döner; `Retry-After` başlığı (frontend'den JS ile okunabilir) kaç saniye beklenmesi gerektiğini söyler. Doğru sorgular ve
 biçimi hatalı istekler (`422`) sayılmaz. Sınırlar `.env`'deki `PNR_MAX_FAILED_ATTEMPTS` ve
-`PNR_ATTEMPT_WINDOW_MINUTES` ile değiştirilebilir. Sayaçlar sunucunun belleğinde tutulur,
+`PNR_ATTEMPT_WINDOW_MINUTES` ile değiştirilebilir (`PNR_MAX_FAILED_ATTEMPTS=0` sınırı kapatır). Sayaçlar sunucunun belleğinde tutulur,
 sunucu yeniden başlatılınca sıfırlanır.
 
 **Bilet iptali:** Yalnızca bileti alan kullanıcı ya da `ADMIN` iptal edebilir; başkasının

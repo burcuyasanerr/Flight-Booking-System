@@ -35,6 +35,8 @@ class FailedAttemptLimiter:
 
     def retry_after(self, key: str) -> Optional[int]:
         """İstemci engelliyse kaç saniye sonra tekrar deneyebileceğini, değilse None döner."""
+        if self.max_attempts <= 0:  # 0 veya negatif: sınır kapalı
+            return None
         with self._lock:
             now = self._clock()
             failures = self._prune(key, now)

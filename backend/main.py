@@ -63,7 +63,8 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],  # PDF indirirken dosya adını okuyabilmek için
+    # PDF indirirken dosya adını ve 429 cevabında bekleme süresini JS ile okuyabilmek için
+    expose_headers=["Content-Disposition", "Retry-After"],
 )
 
 register_error_handlers(app)

@@ -187,3 +187,25 @@ def test_seat_map_marks_my_locks(client, ahmet, admin):
     assert both["3A"][1] and both["3B"][1] and not both["3C"][1]
 
     assert not any(mine for _, mine, _ in view().values())
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_pre_login_lock_transfer_respects_seat_limit(client, ahmet):
+    """Kullanıcının bu uçuşta zaten azami sayıda kilidi varsa giriş öncesi kilit devralınamamalı."""
+    from backend.services import lock_manager
+
+    limit = lock_manager.config.max_seats_per_session
+    seats = client.get("/api/flights/2/seats").json()
+    available = [s["id"] for s in seats if s["status"] == "AVAILABLE"]
+    for sid in available[:limit]:
+        assert client.post(f"/api/seats/{sid}/lock", json={}, headers=ahmet).status_code == 200
+
+    extra = available[limit]
+    assert client.post(f"/api/seats/{extra}/lock", json={"session_id": "anonim-abc"}).status_code == 200
+
+    response = client.post(f"/api/seats/{extra}/lock", json={"session_id": "anonim-abc"}, headers=ahmet)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "MAX_LOCK_LIMIT_REACHED"
+
+    # Kilit anonim oturumda kalmalı; anonim oturum hâlâ bırakabilmeli
+    assert client.delete(f"/api/seats/{extra}/lock", params={"session_id": "anonim-abc"}).status_code == 200
