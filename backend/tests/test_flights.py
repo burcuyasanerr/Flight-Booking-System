@@ -243,3 +243,46 @@ def test_routes_for_map(client):
     ist_esb = next(r for r in routes if (r["departure_code"], r["arrival_code"]) == ("IST", "ESB"))
     assert ist_esb["departure_city"] == "İstanbul" and ist_esb["arrival_lat"] == 40.128056
     assert ist_esb["min_price"] <= 1450.0
+
+
+def test_full_flights_are_not_counted_in_prices_and_routes(client, fresh_db):
+    """Tüm koltukları satılmış uçuş fiyat şeridinde ve haritada satın alınabilir sayılmamalı."""
+    from backend.services import db_manager
+
+    params = {"from": "IST", "to": "ESB", "start": DAY1, "days": 1}
+    before_day = client.get("/api/flights/daily-prices", params=params).json()[0]
+    before_route = next(r for r in client.get("/api/routes").json() if (r["departure_code"], r["arrival_code"]) == ("IST", "ESB"))
+
+    with db_manager.get_cursor() as cursor:
+        cursor.execute("UPDATE flight_seats SET status = 'BOOKED' WHERE flight_id = 1;")  # TK-2101 doldu
+
+    after_day = client.get("/api/flights/daily-prices", params=params).json()[0]
+    assert after_day["flight_count"] == before_day["flight_count"] - 1
+
+    flights = client.get("/api/flights", params={"from": "IST", "to": "ESB", "date": DAY1}).json()
+    full = next(f for f in flights if f["flight_id"] == 1)
+    assert full["available_seats"] == 0  # aramada "Dolu" diye görünmeye devam eder
+    assert after_day["min_price"] == min(f["base_price"] for f in flights if f["available_seats"] > 0)
+
+    after_route = next(r for r in client.get("/api/routes").json() if (r["departure_code"], r["arrival_code"]) == ("IST", "ESB"))
+    assert after_route["flight_count"] == before_route["flight_count"] - 1
+
+
+def test_blank_city_is_treated_as_missing(client):
+    blank = client.get("/api/flights/daily-prices", params={"from_city": " ", "to_city": " "})
+    assert blank.status_code == 422
+    assert blank.json()["detail"]["code"] == "ROUTE_REQUIRED"
+
+    # Aramada boş şehir filtresi uygulanmaz, kodla birlikte gönderilse de çakışma sayılmaz
+    flights = client.get("/api/flights", params={"from": "IST", "from_city": " ", "to": "ESB", "date": DAY1})
+    assert flights.status_code == 200 and len(flights.json()) == 3
+
+
+def test_expired_lock_cleanup_index_exists(client):
+    """Kilit temizleyici 66 bin koltuğu taramasın diye kısmi indeks olmalı."""
+    from backend.services import db_manager
+
+    with db_manager.get_cursor(commit=False) as cursor:
+        cursor.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_flight_seats_locked';")
+        row = cursor.fetchone()
+    assert row is not None and "WHERE" in row[0] and "LOCKED" in row[0]

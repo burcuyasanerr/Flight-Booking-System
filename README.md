@@ -106,10 +106,13 @@ cd Flight-Booking-System
 4. Klasör ikonu ile `database/schema.sql` aç → **F5**
 5. Klasör ikonu ile `database/seed.sql` aç → **F5**
 
-Kontrol için yeni bir Query Tool'da çalıştır, **2 satır** gelmeli:
+Kontrol için yeni bir Query Tool'da çalıştır, **3 satır** gelmeli (TK-2101, TK-2103, TK-2105):
 
 ```sql
-SELECT * FROM v_flight_search WHERE departure_code = 'IST' AND arrival_code = 'ESB';
+SELECT flight_number, airline_name, departure_time, base_price
+FROM v_flight_search
+WHERE departure_code = 'IST' AND arrival_code = 'ESB'
+  AND departure_time::date = CURRENT_DATE + 7;
 ```
 
 > 💡 Veritabanı bozulursa ya da `database/` klasörü güncellenirse 4. ve 5. adımı tekrar çalıştırman yeterli. `schema.sql` her şeyi silip baştan kurar.

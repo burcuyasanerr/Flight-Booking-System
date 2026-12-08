@@ -25,7 +25,17 @@ MAX_PRICE_DAYS = 31
 # Kalkışı geçmiş uçuşlar aramada, fiyat şeridinde ve haritada gösterilmez.
 # Saatler Türkiye saatiyle tutulduğundan karşılaştırma LOCALTIMESTAMP ile yapılır.
 UPCOMING = "departure_time > LOCALTIMESTAMP"
-BOOKABLE = f"{UPCOMING} AND status IN ('SCHEDULED', 'DELAYED')"
+# Fiyat şeridi ve harita yalnızca satın alınabilir uçuşları sayar: kalkışı geçmemiş, iptal
+# edilmemiş ve en az bir boş koltuğu olan. EXISTS ilk boş koltukta durduğu için hızlıdır.
+BOOKABLE = """
+    v.departure_time > LOCALTIMESTAMP
+    AND v.status IN ('SCHEDULED', 'DELAYED')
+    AND EXISTS (
+        SELECT 1 FROM flight_seats s
+        WHERE s.flight_id = v.flight_id
+          AND (s.status = 'AVAILABLE' OR (s.status = 'LOCKED' AND s.locked_until < CURRENT_TIMESTAMP))
+    )
+"""
 
 FROM_PARAM = Query(None, alias="from", pattern=IATA_PATTERN, description="Kalkış IATA kodu, örn. IST")
 TO_PARAM = Query(None, alias="to", pattern=IATA_PATTERN, description="Varış IATA kodu, örn. ESB")
@@ -49,12 +59,19 @@ def _flight_exists(cursor, flight_id: int) -> bool:
     return cursor.fetchone() is not None
 
 
+def _clean(value: Optional[str]) -> Optional[str]:
+    value = value.strip() if value else value
+    return value or None
+
+
 def _airport_codes(cursor, code: Optional[str], city: Optional[str], side: str) -> Optional[list[str]]:
     """
     Kalkış veya varış filtresini havalimanı kodu listesine çevirir.
     Filtre verilmediyse None, şehir bilinmiyorsa boş liste döner.
-    Şehir adı büyük/küçük harf ve Türkçe karakter (İ/ı) farkı gözetmeden eşleşir.
+    Şehir adı büyük/küçük harf ve Türkçe karakter (İ/ı) farkı gözetmeden eşleşir;
+    yalnızca boşluktan oluşan şehir adı verilmemiş sayılır.
     """
+    city = _clean(city)
     if code and city:
         raise api_error(
             422,
@@ -64,7 +81,7 @@ def _airport_codes(cursor, code: Optional[str], city: Optional[str], side: str) 
     if code:
         return [code.upper()]
     if city:
-        wanted = tr_upper(city.strip())
+        wanted = tr_upper(city)
         cursor.execute("SELECT iata_code, city FROM airports;")
         return [iata for iata, airport_city in cursor.fetchall() if tr_upper(airport_city) == wanted]
     return None
@@ -143,14 +160,19 @@ def daily_prices(
     """
     Bir rotada `start` gününden itibaren her gün için en düşük taban fiyatı ve uçuş sayısını döner.
     "Önceki gün / sonraki gün" düğmeleri ve fiyat takvimi için kullanılır. Kalkış ve varış zorunludur.
-    O gün satın alınabilir uçuş yoksa `min_price: null`, `flight_count: 0` döner.
+    Yalnızca satın alınabilir uçuşlar sayılır (kalkışı geçmemiş, iptal edilmemiş, en az bir boş koltuğu olan).
+    O gün böyle uçuş yoksa `min_price: null`, `flight_count: 0` döner. `start` verilmezse veritabanına göre bugün.
     Fiyat, ekonomi koltuğun taban fiyatıdır (business koltuklar 1,5 katı).
     """
-    if not (from_code or from_city) or not (to_code or to_city):
+    if not (from_code or _clean(from_city)) or not (to_code or _clean(to_city)):
         raise api_error(422, "ROUTE_REQUIRED", "Fiyatlar için kalkış ve varış seçilmelidir.")
 
-    start = start or date.today()
     with db_manager.get_cursor(commit=False) as cursor:
+        if start is None:
+            # "Bugün" veritabanının saat diliminden (Europe/Istanbul) alınır; sunucu UTC'de
+            # çalışsa bile gece yarısından sonra dünün tarihi kullanılmaz.
+            cursor.execute("SELECT CURRENT_DATE;")
+            start = cursor.fetchone()[0]
         conditions, params, empty = _route_filters(cursor, from_code, to_code, from_city, to_city, alias="v.")
         if empty:
             return [DailyPrice(date=start + timedelta(days=i), flight_count=0, min_price=None) for i in range(days)]
@@ -161,8 +183,7 @@ def daily_prices(
             FROM generate_series(%s::date, %s::date, INTERVAL '1 day') AS d
             LEFT JOIN v_flight_search v
                    ON v.departure_time >= d AND v.departure_time < d + INTERVAL '1 day'
-                  AND v.departure_time > LOCALTIMESTAMP
-                  AND v.status IN ('SCHEDULED', 'DELAYED')
+                  AND {BOOKABLE}
                   AND {' AND '.join(conditions)}
             GROUP BY d
             ORDER BY d;
@@ -180,7 +201,8 @@ def daily_prices(
 )
 def list_routes():
     """
-    Kalkışı henüz geçmemiş ve iptal edilmemiş uçuşu olan her kalkış-varış çiftini bir kez döner.
+    Satın alınabilir uçuşu (kalkışı geçmemiş, iptal edilmemiş, boş koltuğu olan) bulunan her
+    kalkış-varış çiftini bir kez döner; `flight_count` ve `min_price` da yalnızca bu uçuşları sayar.
     Harita çizgileri için `/api/flights` yerine bu kullanılmalıdır (aynı rota yüzlerce kez çizilmez).
     """
     with db_manager.get_cursor(commit=False) as cursor:
@@ -189,7 +211,7 @@ def list_routes():
             SELECT departure_code, departure_city, departure_lat, departure_lng,
                    arrival_code, arrival_city, arrival_lat, arrival_lng,
                    COUNT(*)::INT AS flight_count, MIN(base_price) AS min_price
-            FROM v_flight_search
+            FROM v_flight_search v
             WHERE {BOOKABLE}
             GROUP BY departure_code, departure_city, departure_lat, departure_lng,
                      arrival_code, arrival_city, arrival_lat, arrival_lng

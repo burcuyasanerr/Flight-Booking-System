@@ -57,8 +57,8 @@ düğmesine `access_token` değerini yapıştır.
 | `GET` | `/api/auth/me` 🔒 | Giriş yapan kullanıcının bilgileri |
 | `GET` | `/api/airports` | Havalimanları ve koordinatları |
 | `GET` | `/api/flights?from=IST&to=ESB&date=YYYY-MM-DD` | Uçuş arama (parametreler isteğe bağlı). Kalkış/varış için havalimanı kodu (`from`, `to`) **ya da** şehir (`from_city=İstanbul` → IST + SAW, `to_city=Muğla` → DLM + BJV) verilir; ikisi birlikte verilirse `422 CONFLICTING_FILTERS`. Kalkışı geçmiş uçuşlar listelenmez. İptal edilen uçuşlar `status: "CANCELLED"` ile gelir; arayüz bunları "İptal" rozetiyle gösterir ve koltuk seçtirmez. Her uçuşta `airline_name`, `duration_minutes`, `checked_baggage_kg`, `cabin_baggage_kg` da vardır. |
-| `GET` | `/api/flights/daily-prices?from=IST&to=ESB&start=YYYY-MM-DD&days=7` | Tarih şeridi: `start` gününden itibaren her gün için `min_price` ve `flight_count` (o gün uçuş yoksa `null` / `0`). Kalkış ve varış zorunlu (`422 ROUTE_REQUIRED`), `days` 1–31, `start` verilmezse bugün. Şehirle de çalışır. |
-| `GET` | `/api/routes` | Harita için her kalkış-varış çifti bir kez: koordinatlar, `flight_count`, `min_price`. Haritayı `/api/flights` yerine bununla çizin. |
+| `GET` | `/api/flights/daily-prices?from=IST&to=ESB&start=YYYY-MM-DD&days=7` | Tarih şeridi: `start` gününden itibaren her gün için `min_price` ve `flight_count` (o gün satın alınabilir uçuş yoksa `null` / `0`; kalkışı geçmiş, iptal edilmiş ve koltukları dolmuş uçuşlar sayılmaz). Kalkış ve varış zorunlu (`422 ROUTE_REQUIRED`), `days` 1–31, `start` verilmezse bugün. Şehirle de çalışır. |
+| `GET` | `/api/routes` | Harita için her kalkış-varış çifti bir kez: koordinatlar, `flight_count`, `min_price` (yalnızca satın alınabilir uçuşlar sayılır). Haritayı `/api/flights` yerine bununla çizin. |
 | `GET` | `/api/flights/{id}` | Tek uçuş |
 | `GET` | `/api/flights/{id}/seats?session_id=...` | Koltuk haritası. Token veya `session_id` gönderilirse kendi tuttuğun koltuklarda `locked_by_me: true` ve `locked_until` döner |
 | `POST` | `/api/seats/{id}/lock` | Koltuğu 10 dk tut. Gövde: `{"session_id": "...", "expected_version": 3}` (giriş yapıldıysa `session_id` gerekmez) |
