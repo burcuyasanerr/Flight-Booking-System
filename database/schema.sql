@@ -4,6 +4,16 @@
 -- Windows'ta Türkçe karakter sorunu olmaması için
 SET client_encoding = 'UTF8';
 
+-- Uçuş saatleri (departure_time) saat dilimsiz, Türkiye saatiyle tutulur ve sorgularda
+-- now() ile karşılaştırılır. Sunucu UTC'de (örn. Docker) çalışsa bile karşılaştırma
+-- doğru olsun diye veritabanının saat dilimi sabitlenir. Yeni bağlantılarda geçerli olur.
+DO $$
+BEGIN
+    EXECUTE format('ALTER DATABASE %I SET timezone TO %L', current_database(), 'Europe/Istanbul');
+END
+$$;
+SET timezone TO 'Europe/Istanbul';
+
 -- Script tekrar çalıştırılabilsin diye önce eski nesneler silinir
 DROP VIEW  IF EXISTS v_flight_search CASCADE;
 DROP TABLE IF EXISTS bookings CASCADE;
@@ -102,11 +112,13 @@ CREATE TABLE bookings (
     user_id                    INT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     flight_id                  INT NOT NULL,
     seat_id                    INT NOT NULL,
-    passenger_first_name       VARCHAR(100) NOT NULL,
-    passenger_last_name        VARCHAR(100) NOT NULL,
-    passenger_identity_number  VARCHAR(20)  NOT NULL,           -- TC kimlik veya pasaport no
-    passenger_email            VARCHAR(150) NOT NULL,
-    passenger_phone            VARCHAR(30)  NOT NULL,
+    passenger_first_name       VARCHAR(100) NOT NULL CHECK (btrim(passenger_first_name) <> ''),
+    passenger_last_name        VARCHAR(100) NOT NULL CHECK (btrim(passenger_last_name) <> ''),
+    passenger_identity_number  VARCHAR(20)  NOT NULL            -- TC kimlik veya pasaport no
+        CHECK (btrim(passenger_identity_number) <> ''),
+    passenger_email            VARCHAR(150) NOT NULL
+        CHECK (passenger_email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+    passenger_phone            VARCHAR(30)  NOT NULL CHECK (btrim(passenger_phone) <> ''),
     total_price                DECIMAL(10, 2) NOT NULL CHECK (total_price >= 0),
     booking_status             VARCHAR(20) NOT NULL DEFAULT 'CONFIRMED'
         CHECK (booking_status IN ('CONFIRMED', 'CANCELLED')),
