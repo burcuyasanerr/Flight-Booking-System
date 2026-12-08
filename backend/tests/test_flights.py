@@ -65,7 +65,10 @@ def test_flight_seats(client):
     seats = response.json()
     assert len(seats) == 36
     assert [s["seat_number"] for s in seats[:7]] == ["1A", "1B", "1C", "1D", "1E", "1F", "2A"]
-    assert set(seats[0]) == {"id", "seat_number", "seat_class", "price_multiplier", "status", "version"}
+    assert set(seats[0]) == {
+        "id", "seat_number", "seat_class", "price_multiplier", "status", "version", "locked_by_me", "locked_until",
+    }
+    assert not any(s["locked_by_me"] for s in seats)
 
     by_number = {s["seat_number"]: s for s in seats}
     assert by_number["1A"]["status"] == "BOOKED"
@@ -81,7 +84,7 @@ def test_validation_errors_use_common_format(client):
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail["code"] == "VALIDATION_ERROR"
-    assert "from" in detail["message"]
+    assert detail["message"] == "Geçersiz veya eksik alan: Kalkış havalimanı"
     assert detail["errors"][0]["field"] == "from"
 
     bad_body = client.post("/api/seats/1/lock", json={"expected_version": 0}).json()["detail"]
@@ -98,3 +101,12 @@ def test_cancelled_flights_are_listed_with_status(client, fresh_db):
 
     flights = client.get("/api/flights", params={"from": "IST", "to": "ESB", "date": DAY1}).json()
     assert {f["flight_number"]: f["status"] for f in flights} == {"TK-2101": "SCHEDULED", "TK-2105": "CANCELLED"}
+
+
+def test_database_timezone_is_istanbul(client):
+    """Uçuş saatleri Türkiye saatiyle tutulduğu için now() karşılaştırmaları bu dilimde yapılmalı."""
+    from backend.services import db_manager
+
+    with db_manager.get_cursor(commit=False) as cursor:
+        cursor.execute("SHOW timezone;")
+        assert cursor.fetchone()[0] == "Europe/Istanbul"

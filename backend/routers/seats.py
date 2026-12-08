@@ -2,10 +2,10 @@ from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, Path, Query
 
-from backend.auth import get_optional_user, resolve_lock_owner
+from backend.auth import anonymous_session, get_optional_user, resolve_lock_owner
 from backend.errors import api_error
 from backend.schemas import ErrorResponse, LockRequest, LockResponse, ReleaseResponse, User
-from backend.services import lock_manager
+from backend.services import db_manager, lock_manager
 
 router = APIRouter(tags=["Koltuk kilitleme"])
 
@@ -13,6 +13,44 @@ router = APIRouter(tags=["Koltuk kilitleme"])
 CONFLICT_STATUS = {
     "SEAT_NOT_FOUND": 404,
 }
+
+
+def _claim_anonymous_lock(seat_id: int, anonymous_id: str, owner: str) -> Optional[LockResponse]:
+    """
+    Giriş yapmadan önce bu oturumla tutulmuş geçerli bir kilit varsa, kilidi giriş yapan
+    kullanıcıya devreder ve süresini yeniler. Böyle bir kilit yoksa None döner.
+    """
+    duration = lock_manager.config.lock_duration_minutes
+    with db_manager.get_cursor(commit=True) as cursor:
+        cursor.execute(
+            """
+            UPDATE flight_seats
+            SET locked_by_session = %s,
+                locked_until = now() + (%s || ' minutes')::interval,
+                version = version + 1
+            FROM flights f
+            WHERE flight_seats.flight_id = f.id
+              AND flight_seats.id = %s
+              AND flight_seats.status = 'LOCKED'
+              AND flight_seats.locked_by_session = %s
+              AND flight_seats.locked_until > now()
+              AND f.status IN ('SCHEDULED', 'DELAYED')
+              AND f.departure_time > now()
+            RETURNING flight_seats.version, flight_seats.locked_until;
+            """,
+            (owner, duration, seat_id, anonymous_id),
+        )
+        row = cursor.fetchone()
+
+    if row is None:
+        return None
+    return LockResponse(
+        seat_id=seat_id,
+        session_id=owner,
+        locked_until=row[1],
+        version=row[0],
+        message=f"Giriş öncesi seçilen koltuk hesabınıza aktarıldı ({duration} dk).",
+    )
 
 
 @router.post(
@@ -32,12 +70,20 @@ def lock_seat(
 
     **Kilidin sahibi:** `Authorization: Bearer <token>` gönderilirse giriş yapan kullanıcı
     (cevaptaki `session_id` = `user:<id>`), gönderilmezse gövdedeki `session_id`.
+    Token ile birlikte giriş öncesi kullanılan `session_id` de gönderilirse, o oturumla
+    tutulmuş kilit kullanıcıya devredilir.
 
     Olası çakışma kodları (409): `ALREADY_BOOKED`, `LOCKED_BY_ANOTHER_USER`,
     `VERSION_MISMATCH_RACE_CONDITION`, `FLIGHT_CANCELLED_OR_PAST`, `MAX_LOCK_LIMIT_REACHED`.
     """
     body = body or LockRequest()
     owner = resolve_lock_owner(user, body.session_id)
+
+    anonymous_id = anonymous_session(body.session_id)
+    if user is not None and anonymous_id:
+        claimed = _claim_anonymous_lock(seat_id, anonymous_id, owner)
+        if claimed:
+            return claimed
     if body.expected_version is not None:
         result = lock_manager.lock_seat_optimistic(seat_id, owner, body.expected_version)
     else:
@@ -69,9 +115,16 @@ def release_seat(
     ),
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Yalnızca kilidi alan kullanıcı (veya giriş yapılmadıysa oturum) koltuğu bırakabilir."""
+    """
+    Yalnızca kilidi alan kullanıcı (veya giriş yapılmadıysa oturum) koltuğu bırakabilir.
+    Giriş yapmış kullanıcı, giriş öncesi `session_id` ile tuttuğu koltuğu da bırakabilir.
+    """
     owner = resolve_lock_owner(user, session_id)
     result = lock_manager.release_seat_lock(seat_id, owner)
+
+    anonymous_id = anonymous_session(session_id)
+    if not result.success and user is not None and anonymous_id:
+        result = lock_manager.release_seat_lock(seat_id, anonymous_id)
     if not result.success:
         # Neden başarısız olduğunu ayırt etmek için koltuk yalnızca bu durumda sorgulanır
         if lock_manager.get_seat(seat_id) is None:

@@ -88,6 +88,53 @@ def test_register_validation(client, changes, field):
     assert response.json()["detail"]["errors"][0]["field"] == field
 
 
+def test_validation_message_is_turkish(client):
+    rule = client.post("/api/auth/register", json={**NEW_USER, "password": "sadeceharf"}).json()["detail"]
+    assert rule["message"] == "Şifre en az bir harf ve bir rakam içermeli"
+
+    field = client.post("/api/auth/register", json={**NEW_USER, "email": "olmaz"}).json()["detail"]
+    assert field["message"] == "Geçersiz veya eksik alan: E-posta"
+
+    many = client.post("/api/auth/register", json={"email": "olmaz"}).json()["detail"]
+    assert many["message"].startswith("Geçersiz veya eksik alanlar: ")
+    assert "Ad" in many["message"] and "Şifre" in many["message"]
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_password_whitespace_is_kept(client):
+    """Şifre kırpılmamalı: kayıtta yazılan şifreyle giriş yapılabilmeli."""
+    user = {**NEW_USER, "first_name": "  Ayşe  ", "email": "  bosluk@example.com ", "password": " Sifre1234 "}
+    response = client.post("/api/auth/register", json=user)
+    assert response.status_code == 201, response.text
+    assert response.json()["user"]["first_name"] == "Ayşe"
+    assert response.json()["user"]["email"] == "bosluk@example.com"
+
+    assert client.post("/api/auth/login", json={"email": "bosluk@example.com", "password": " Sifre1234 "}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": "bosluk@example.com", "password": "Sifre1234"}).status_code == 401
+
+
+@pytest.mark.usefixtures("fresh_db")
+@pytest.mark.parametrize("phone", ["", "   ", None])
+def test_register_with_empty_phone(client, phone):
+    response = client.post("/api/auth/register", json={**NEW_USER, "phone": phone})
+    assert response.status_code == 201, response.text
+    assert response.json()["user"]["phone"] is None
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_blank_jwt_secret_falls_back_to_dev_key(monkeypatch, value):
+    import importlib
+
+    import backend.config as config
+
+    monkeypatch.setenv("JWT_SECRET", value)
+    try:
+        assert importlib.reload(config).settings.jwt_secret == config.DEV_JWT_SECRET
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config)
+
+
 def test_me_requires_token(client):
     response = client.get("/api/auth/me")
     assert response.status_code == 401

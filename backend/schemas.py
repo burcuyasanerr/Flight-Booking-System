@@ -20,6 +20,16 @@ EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 PHONE_PATTERN = r"^\+?[0-9 ()-]{10,20}$"
 
 
+def _strip(value):
+    return value.strip() if isinstance(value, str) else value
+
+
+def _blank_to_none(value):
+    """Boş veya yalnızca boşluk içeren metni 'gönderilmemiş' (None) sayar."""
+    value = _strip(value)
+    return None if value == "" else value
+
+
 class ErrorDetail(BaseModel):
     code: str = Field(examples=["FLIGHT_NOT_FOUND"])
     message: str = Field(examples=["Uçuş bulunamadı."])
@@ -70,6 +80,14 @@ class Seat(BaseModel):
     price_multiplier: float = Field(examples=[1.5])
     status: SeatStatus
     version: int = Field(description="Optimistic locking için koltuğun güncel sürümü")
+    locked_by_me: bool = Field(
+        default=False,
+        description="Koltuğu isteği yapan kullanıcı/oturum mu kilitledi? (sayfa yenilenince seçimi geri yüklemek için)",
+    )
+    locked_until: Optional[datetime] = Field(
+        default=None,
+        description="Yalnızca locked_by_me true ise dolu: kilidin biteceği an (geri sayım için)",
+    )
 
 
 class LockRequest(BaseModel):
@@ -79,7 +97,8 @@ class LockRequest(BaseModel):
         max_length=100,
         description=(
             "Giriş yapılmadıysa koltuğu tutan oturum (istemci üretir, örn. UUID). "
-            "Giriş yapılmışsa (Bearer token) yok sayılır, kilit kullanıcıya bağlanır."
+            "Giriş yapılmışsa kilit kullanıcıya bağlanır; bu oturumla giriş yapmadan önce "
+            "tutulmuş bir kilit varsa kullanıcıya devredilir."
         ),
         examples=["3f1c9e2a-7b4d-4c1e-9a77-1d2b3c4d5e6f"],
     )
@@ -91,6 +110,11 @@ class LockRequest(BaseModel):
             "istek reddedilir. Verilmezse pessimistic locking (SELECT ... FOR UPDATE) kullanılır."
         ),
     )
+
+    @field_validator("session_id", mode="before")
+    @classmethod
+    def blank_session(cls, value):
+        return _blank_to_none(value)
 
 
 class LockResponse(BaseModel):
@@ -124,6 +148,9 @@ class Booking(BaseModel):
     seat_class: SeatClass
     total_price: float
     created_at: datetime
+    pdf_url: str = Field(
+        description="Bilet PDF'inin indirme adresi (soyad dahil), örn. /api/bookings/pnr/TK19AB/pdf?last_name=Y%C4%B1lmaz",
+    )
 
 
 class BookingCreate(BaseModel):
@@ -139,6 +166,11 @@ class BookingCreate(BaseModel):
             "Giriş yaptıktan sonra kilitlendiyse gerekmez."
         ),
     )
+
+    @field_validator("session_id", mode="before")
+    @classmethod
+    def blank_session(cls, value):
+        return _blank_to_none(value)
     passenger_first_name: str = Field(min_length=1, max_length=100, examples=["Ahmet"])
     passenger_last_name: str = Field(min_length=1, max_length=100, examples=["Yılmaz"])
     passenger_identity_number: str = Field(
@@ -163,13 +195,22 @@ class User(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
+    # Şifre bilerek kırpılmaz: girişte de olduğu gibi karşılaştırılır.
     first_name: str = Field(min_length=1, max_length=100, examples=["Ayşe"])
     last_name: str = Field(min_length=1, max_length=100, examples=["Demir"])
     email: str = Field(max_length=150, pattern=EMAIL_PATTERN, examples=["ayse.demir@example.com"])
     password: str = Field(min_length=8, description="En az 8 karakter, en az bir harf ve bir rakam", examples=["Sifre1234"])
     phone: Optional[str] = Field(default=None, pattern=PHONE_PATTERN, examples=["+905551234567"])
+
+    @field_validator("first_name", "last_name", "email", mode="before")
+    @classmethod
+    def strip_text(cls, value):
+        return _strip(value)
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def blank_phone(cls, value):
+        return _blank_to_none(value)
 
     @field_validator("email")
     @classmethod

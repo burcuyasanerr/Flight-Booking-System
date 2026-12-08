@@ -1,12 +1,15 @@
 import logging
+import math
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import Response
 
 from backend.auth import USER_SESSION_PREFIX, get_current_user, user_lock_session
+from backend.config import settings
 from backend.errors import api_error
 from backend.schemas import Booking, BookingCreate, ErrorResponse, User
-from backend.services import db_manager, lock_manager
+from backend.services import db_manager, lock_manager, pnr_attempt_limiter
 from ticket_pdf.models import tr_upper
 from ticket_pdf.service import TicketService
 
@@ -41,7 +44,12 @@ def _query_bookings(where: str, params: tuple) -> list[Booking]:
     with db_manager.get_cursor(commit=False) as cursor:
         cursor.execute(f"{BOOKING_SELECT} {where};", params)
         columns = [c.name for c in cursor.description]
-        return [Booking(**dict(zip(columns, row))) for row in cursor.fetchall()]
+        rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+    return [Booking(**row, pdf_url=_pdf_url(row["pnr_code"], row["passenger_last_name"])) for row in rows]
+
+
+def _pdf_url(pnr: str, last_name: str) -> str:
+    return f"{settings.api_prefix}/bookings/pnr/{pnr}/pdf?last_name={quote(last_name.strip())}"
 
 
 def _booking_by_pnr(pnr: str) -> Booking | None:
@@ -57,6 +65,32 @@ def _find_booking(pnr: str, last_name: str) -> Booking:
     if booking is None or tr_upper(last_name.strip()) != tr_upper(booking.passenger_last_name.strip()):
         raise api_error(404, "BOOKING_NOT_FOUND", NOT_FOUND_MESSAGE)
     return booking
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _find_booking_limited(request: Request, pnr: str, last_name: str) -> Booking:
+    """
+    PNR + soyad sorgusu, hatalı deneme sınırıyla. Aynı istemci kısa sürede çok fazla
+    yanlış PNR/soyad denerse 429 döner; doğru sorgular sayılmaz.
+    """
+    key = _client_key(request)
+    wait = pnr_attempt_limiter.retry_after(key)
+    if wait is not None:
+        raise api_error(
+            429,
+            "TOO_MANY_ATTEMPTS",
+            f"Çok fazla hatalı deneme yapıldı. Lütfen {math.ceil(wait / 60)} dakika sonra tekrar deneyin.",
+            headers={"Retry-After": str(wait)},
+        )
+    try:
+        return _find_booking(pnr, last_name)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            pnr_attempt_limiter.record_failure(key)
+        raise
 
 
 # --- Satın alma --------------------------------------------------------------
@@ -102,7 +136,8 @@ def _booking_conflict(seat_id: int, owner: str):
 def create_booking(body: BookingCreate, user: User = Depends(get_current_user)):
     """
     Önceden kilitlenmiş koltuğu satın alır. Fiyat (`base_price × price_multiplier`) ve PNR
-    sunucuda, tek bir transaction içinde hesaplanır.
+    sunucuda, tek bir transaction içinde hesaplanır. Cevaptaki `pdf_url` ile bilet
+    hemen indirilebilir.
 
     Koltuk giriş yapıldıktan sonra kilitlendiyse yalnızca `seat_id` yeterlidir. Giriş
     yapılmadan önce kilitlendiyse o kilidin `session_id` değeri de gönderilmelidir.
@@ -161,11 +196,14 @@ def my_bookings(user: User = Depends(get_current_user)):
     "/bookings/pnr/{pnr}",
     response_model=Booking,
     summary="PNR ile bilet sorgula",
-    responses={404: {"model": ErrorResponse}},
+    responses={404: {"model": ErrorResponse}, 429: {"model": ErrorResponse}},
 )
-def get_booking_by_pnr(pnr: str = PNR_PARAM, last_name: str = LAST_NAME_PARAM):
-    """Yolcunun kimlik numarası, e-posta ve telefonu cevapta yer almaz."""
-    return _find_booking(pnr, last_name)
+def get_booking_by_pnr(request: Request, pnr: str = PNR_PARAM, last_name: str = LAST_NAME_PARAM):
+    """
+    Yolcunun kimlik numarası, e-posta ve telefonu cevapta yer almaz. Aynı istemciden
+    kısa sürede çok fazla hatalı deneme gelirse `429 TOO_MANY_ATTEMPTS` döner.
+    """
+    return _find_booking_limited(request, pnr, last_name)
 
 
 @router.get(
@@ -175,11 +213,12 @@ def get_booking_by_pnr(pnr: str = PNR_PARAM, last_name: str = LAST_NAME_PARAM):
     responses={
         200: {"content": {"application/pdf": {}}, "description": "Bilet PDF dosyası"},
         404: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
     },
 )
-def download_ticket_pdf(pnr: str = PNR_PARAM, last_name: str = LAST_NAME_PARAM):
+def download_ticket_pdf(request: Request, pnr: str = PNR_PARAM, last_name: str = LAST_NAME_PARAM):
     """PDF, `ticket_pdf` modülü ile üretilir. İptal edilmiş biletlerde PDF üzerinde iptal ibaresi yer alır."""
-    booking = _find_booking(pnr, last_name)
+    booking = _find_booking_limited(request, pnr, last_name)
 
     ticket = TicketService.get_ticket_from_db(booking.pnr_code, db_manager=db_manager)
     if ticket is None:  # sorgu ile PDF arasında bilet silinmişse
@@ -229,7 +268,7 @@ def cancel_booking(pnr: str = PNR_PARAM, user: User = Depends(get_current_user))
             booking_id, _, booking_status, seat_id, flight_status, is_upcoming = row
             if booking_status == "CANCELLED":
                 raise api_error(409, "ALREADY_CANCELLED", "Bu bilet zaten iptal edilmiş.")
-            if not is_upcoming and flight_status != "CANCELLED":
+            if flight_status == "COMPLETED" or (not is_upcoming and flight_status != "CANCELLED"):
                 raise api_error(409, "FLIGHT_DEPARTED", "Kalkış saati geçmiş uçuşların biletleri iptal edilemez.")
 
             cursor.execute("UPDATE bookings SET booking_status = 'CANCELLED' WHERE id = %s;", (booking_id,))

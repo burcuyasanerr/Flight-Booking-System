@@ -17,7 +17,7 @@ from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 
-from backend.config import DEV_JWT_SECRET, settings
+from backend.config import DEV_JWT_SECRET, EXAMPLE_JWT_SECRET, JWT_SECRET_MIN_LENGTH, settings
 from backend.errors import api_error
 from backend.schemas import User
 from backend.services import db_manager
@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 if settings.jwt_secret == DEV_JWT_SECRET:
     logger.warning("JWT_SECRET ayarlanmamış, geliştirme anahtarı kullanılıyor. Gerçek ortamda .env'de değiştirin.")
+elif settings.jwt_secret == EXAMPLE_JWT_SECRET:
+    logger.warning("JWT_SECRET hâlâ .env.example'daki örnek değer. Rastgele bir anahtarla değiştirin.")
+elif len(settings.jwt_secret) < JWT_SECRET_MIN_LENGTH:
+    logger.warning("JWT_SECRET çok kısa (%d karakter), en az %d karakter olmalı.", len(settings.jwt_secret), JWT_SECRET_MIN_LENGTH)
 
 USER_COLUMNS = "id, first_name, last_name, email, phone, role, created_at"
 
@@ -35,7 +39,8 @@ USER_SESSION_PREFIX = "user:"
 
 # E-posta yanlışken de bcrypt çalışsın diye kullanılan sahte hash (yanıt süresinden
 # e-postanın kayıtlı olup olmadığı anlaşılmasın).
-_DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=10))
+BCRYPT_ROUNDS = 12
+_DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=BCRYPT_ROUNDS))
 
 _bearer = HTTPBearer(
     auto_error=False,
@@ -46,7 +51,7 @@ _bearer = HTTPBearer(
 # --- Şifre -------------------------------------------------------------------
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("ascii")
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode("ascii")
 
 
 def verify_password(password: str, password_hash: Optional[str]) -> bool:
@@ -143,11 +148,20 @@ def user_lock_session(user: User) -> str:
     return f"{USER_SESSION_PREFIX}{user.id}"
 
 
+def anonymous_session(session_id: Optional[str]) -> Optional[str]:
+    """İstemcinin ürettiği (giriş öncesi) oturum kimliği; boşsa veya 'user:' ile başlıyorsa None."""
+    session_id = session_id.strip() if session_id else None
+    if not session_id or session_id.startswith(USER_SESSION_PREFIX):
+        return None
+    return session_id
+
+
 def resolve_lock_owner(user: Optional[User], session_id: Optional[str]) -> str:
     """
     Kilidin kime ait olacağını belirler: giriş yapılmışsa kullanıcı, yapılmamışsa
     istemcinin ürettiği session_id.
     """
+    session_id = session_id.strip() if session_id else None
     if user is not None:
         return user_lock_session(user)
     if not session_id:

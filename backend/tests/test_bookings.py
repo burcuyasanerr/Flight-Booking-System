@@ -219,3 +219,117 @@ def test_departed_flight_cannot_be_cancelled(client, ahmet):
     response = client.patch("/api/bookings/pnr/TK19AB/cancel", headers=ahmet)
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "FLIGHT_DEPARTED"
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_completed_flight_cannot_be_cancelled(client, ahmet):
+    with db_manager.get_cursor() as cursor:
+        cursor.execute("UPDATE flights SET status = 'COMPLETED' WHERE id = 1;")  # kalkış saati hâlâ ileride
+    response = client.patch("/api/bookings/pnr/TK19AB/cancel", headers=ahmet)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "FLIGHT_DEPARTED"
+
+
+def test_unexpected_errors_use_common_format(client, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.main import app
+    from backend.routers import bookings
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("beklenmeyen")
+
+    monkeypatch.setattr(bookings, "_find_booking", boom)
+    # "with" kullanılmaz: uygulamanın kapanış adımı ortak bağlantı havuzunu kapatırdı
+    safe_client = TestClient(app, raise_server_exceptions=False)
+    response = safe_client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Yılmaz"})
+    assert response.status_code == 500
+    assert response.json() == {
+        "detail": {"code": "INTERNAL_ERROR", "message": "Beklenmeyen bir hata oluştu, lütfen tekrar deneyiniz."}
+    }
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_database_rejects_invalid_passenger_email(client):
+    import psycopg2
+
+    with pytest.raises(psycopg2.errors.CheckViolation):
+        with db_manager.get_cursor() as cursor:
+            cursor.execute("UPDATE bookings SET passenger_email = 'olmaz' WHERE pnr_code = 'TK19AB';")
+
+
+# --- Hatalı PNR denemesi sınırı ----------------------------------------------
+
+def test_failed_pnr_attempts_are_limited(client):
+    from backend.config import settings
+
+    for _ in range(settings.pnr_max_failed_attempts):
+        assert client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Kaya"}).status_code == 404
+
+    blocked = client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Kaya"})
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"]["code"] == "TOO_MANY_ATTEMPTS"
+    assert int(blocked.headers["retry-after"]) > 0
+
+    # Engel sürerken doğru soyadla sorgu ve PDF de reddedilir (taramayı tamamen durdurmak için)
+    assert client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Yılmaz"}).status_code == 429
+    assert client.get("/api/bookings/pnr/TK19AB/pdf", params={"last_name": "Yılmaz"}).status_code == 429
+
+
+def test_successful_and_invalid_lookups_are_not_counted(client):
+    from backend.config import settings
+
+    for _ in range(settings.pnr_max_failed_attempts * 2):
+        assert client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Yılmaz"}).status_code == 200
+        assert client.get("/api/bookings/pnr/ABC", params={"last_name": "Yılmaz"}).status_code == 422
+    assert client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Yılmaz"}).status_code == 200
+
+
+def test_pdf_failures_count_too(client):
+    from backend.config import settings
+
+    for _ in range(settings.pnr_max_failed_attempts):
+        assert client.get("/api/bookings/pnr/ZZZZZZ/pdf", params={"last_name": "Kaya"}).status_code == 404
+    assert client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Yılmaz"}).status_code == 429
+
+
+def test_limiter_window_expires():
+    from backend.rate_limit import FailedAttemptLimiter
+
+    now = [1000.0]
+    limiter = FailedAttemptLimiter(max_attempts=3, window_seconds=60, clock=lambda: now[0])
+    for _ in range(3):
+        assert limiter.retry_after("ip") is None
+        limiter.record_failure("ip")
+    assert limiter.retry_after("ip") == 60
+    assert limiter.retry_after("baska-ip") is None  # istemciler birbirini etkilemez
+
+    now[0] += 59.5
+    assert limiter.retry_after("ip") == 1
+    now[0] += 0.5
+    assert limiter.retry_after("ip") is None  # pencere doldu
+
+
+# --- PDF adresi ---------------------------------------------------------------
+
+def test_bookings_include_pdf_url(client, ahmet):
+    booking = client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Yılmaz"}).json()
+    assert booking["pdf_url"] == "/api/bookings/pnr/TK19AB/pdf?last_name=Y%C4%B1lmaz"
+
+    pdf = client.get(booking["pdf_url"])
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+    mine = client.get("/api/bookings/my", headers=ahmet).json()
+    assert mine[0]["pdf_url"] == booking["pdf_url"]
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_purchase_returns_downloadable_pdf_url(client, ahmet):
+    s = seat(client, 1, "6A")
+    client.post(f"/api/seats/{s['id']}/lock", json={}, headers=ahmet)
+    booking = client.post("/api/bookings", json={"seat_id": s["id"], **PASSENGER}, headers=ahmet).json()
+
+    assert booking["pdf_url"] == f"/api/bookings/pnr/{booking['pnr_code']}/pdf?last_name=I%C5%9F%C4%B1k"
+    pdf = client.get(booking["pdf_url"])
+    assert pdf.status_code == 200
+    assert pdf.headers["content-disposition"] == f'attachment; filename="bilet_{booking["pnr_code"]}.pdf"'
