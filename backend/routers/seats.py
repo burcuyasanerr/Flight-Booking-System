@@ -19,9 +19,46 @@ def _claim_anonymous_lock(seat_id: int, anonymous_id: str, owner: str) -> Option
     """
     Giriş yapmadan önce bu oturumla tutulmuş geçerli bir kilit varsa, kilidi giriş yapan
     kullanıcıya devreder ve süresini yeniler. Böyle bir kilit yoksa None döner.
+    Kullanıcının bu uçuşta zaten azami sayıda kilidi varsa 409 `MAX_LOCK_LIMIT_REACHED` verir.
     """
     duration = lock_manager.config.lock_duration_minutes
+    limit = lock_manager.config.max_seats_per_session
     with db_manager.get_cursor(commit=True) as cursor:
+        # Devredilecek kilidi satır kilidiyle tut; aynı anda iki istek aynı koltuğu devralamasın
+        cursor.execute(
+            """
+            SELECT flight_id
+            FROM flight_seats
+            WHERE id = %s
+              AND status = 'LOCKED'
+              AND locked_by_session = %s
+              AND locked_until > now()
+            FOR UPDATE;
+            """,
+            (seat_id, anonymous_id),
+        )
+        held = cursor.fetchone()
+        if held is None:
+            return None
+
+        cursor.execute(
+            """
+            SELECT COUNT(*)
+            FROM flight_seats
+            WHERE flight_id = %s
+              AND locked_by_session = %s
+              AND locked_until > now()
+              AND id <> %s;
+            """,
+            (held[0], owner, seat_id),
+        )
+        if cursor.fetchone()[0] >= limit:
+            raise api_error(
+                409,
+                "MAX_LOCK_LIMIT_REACHED",
+                f"Bir oturumda en fazla {limit} koltuk kilitlenebilir.",
+            )
+
         cursor.execute(
             """
             UPDATE flight_seats

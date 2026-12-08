@@ -110,3 +110,12 @@ def test_database_timezone_is_istanbul(client):
     with db_manager.get_cursor(commit=False) as cursor:
         cursor.execute("SHOW timezone;")
         assert cursor.fetchone()[0] == "Europe/Istanbul"
+
+
+def test_cors_exposes_retry_after_header(client):
+    """Frontend 429 cevabında Retry-After başlığını JS ile okuyabilmeli."""
+    from backend.config import settings
+
+    response = client.get("/api/health", headers={"Origin": settings.cors_origins[0]})
+    exposed = response.headers.get("access-control-expose-headers", "").lower()
+    assert "retry-after" in exposed and "content-disposition" in exposed
