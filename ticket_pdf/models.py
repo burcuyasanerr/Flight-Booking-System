@@ -74,7 +74,7 @@ class Passenger(BaseModel):
 class FlightInfo(BaseModel):
     """Uçuş bilgileri modeli"""
     flight_number: str = Field(..., max_length=15, description="Uçuş kodu (Örn: TK-2101)")
-    airline_name: str = Field(default="SkyWings Airlines", description="Havayolu şirketi adı")
+    airline_name: str = Field(default="Türk Hava Yolları", description="Havayolu şirketi adı")
     origin_code: str = Field(..., min_length=3, max_length=3, description="Kalkış IATA kodu (Örn: IST)")
     origin_name: str = Field(..., description="Kalkış havalimanı / şehir adı")
     destination_code: str = Field(..., min_length=3, max_length=3, description="Varış IATA kodu (Örn: ESB)")

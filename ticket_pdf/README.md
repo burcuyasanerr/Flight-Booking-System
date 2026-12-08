@@ -18,7 +18,7 @@ Bu modül, **Flight Ticket Purchasing System (Team 19)** projesinin rezervasyon 
   - Uzun yolcu ve havalimanı isimlerinde taşma yapmayan dinamik metin kaydırma.
 - **Backend Entegrasyon Kolaylığı:**
   - Hem doğrudan dosya olarak diske kaydetme hem de Web API yanıtları için bellekte bayt dizisi (`generate_ticket_pdf_bytes`) üretme.
-  - PostgreSQL `bookings`, `flights` ve `airports` tablolarından doğrudan PNR ve yolcu soyadı doğrulamasıyla bilet getiren `TicketService` servis katmanı.
+  - PostgreSQL `bookings`, `flights`, `airlines` ve `airports` tablolarından gerçek havayolu adı/bagaj hakkı bilgisiyle ve Türkçe karakter duyarlı (`tr_upper`) PNR + yolcu soyadı doğrulamasıyla bilet getiren `TicketService` servis katmanı.
 
 ---
 
@@ -120,6 +120,8 @@ python -m ticket_pdf.cli --validate-pnr TK19AB
 
 ## 🧪 Testlerin Çalıştırılması
 
+Canlı veritabanı testi geçici `flight_booking_test` veritabanını kullanır ve iş bitince siler (asıl `flight_booking` veritabanına dokunulmaz).
+
 ```bash
-python -m unittest discover -s ticket_pdf/tests
+python -m unittest discover -s ticket_pdf/tests -v
 ```
