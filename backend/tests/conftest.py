@@ -10,6 +10,7 @@ dokunulmaz. PostgreSQL'e bağlanılamazsa testler atlanır.
     python -m pytest backend/tests -v
 """
 
+from datetime import date, timedelta
 import os
 from pathlib import Path
 
@@ -27,6 +28,15 @@ from backend.main import app  # noqa: E402
 from backend.services import db_manager  # noqa: E402
 
 DATABASE_DIR = Path(__file__).resolve().parents[2] / "database"
+
+# seed.sql uçuşları bugünden 7, 8 ve 9 gün sonrasına kurar
+DAY1 = (date.today() + timedelta(days=7)).isoformat()
+DAY2 = (date.today() + timedelta(days=8)).isoformat()
+DAY3 = (date.today() + timedelta(days=9)).isoformat()
+
+# seed.sql'deki test hesapları
+AHMET = {"email": "ahmet.yilmaz@example.com", "password": "Test1234!"}
+ADMIN = {"email": "admin@team19.com", "password": "Admin1234!"}
 
 
 def _admin_connection(dbname: str):
@@ -77,6 +87,24 @@ def client(test_database):
 
 @pytest.fixture
 def fresh_db(client):
-    """Veriyi değiştiren testlerden önce örnek verileri sıfırlar."""
+    """Veriyi değiştiren testlerden önce ve sonra örnek verileri sıfırlar."""
     load_schema_and_seed()
     yield
+    load_schema_and_seed()
+
+
+def login_headers(client, credentials: dict) -> dict:
+    response = client.post("/api/auth/login", json=credentials)
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+@pytest.fixture
+def ahmet(client):
+    """Ahmet Yılmaz olarak giriş yapılmış Authorization başlığı."""
+    return login_headers(client, AHMET)
+
+
+@pytest.fixture
+def admin(client):
+    return login_headers(client, ADMIN)

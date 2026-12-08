@@ -25,8 +25,13 @@ cp .env.example .env
 > CMD kullanıyorsan: `source .venv/Scripts/activate` yerine `.venv\Scripts\activate`, `cp` yerine `copy` yaz.
 > Sanal ortamı (`activate`) her yeni terminalde tekrar açman gerekir.
 
-`.env` içindeki `DB_PASSWORD` değerini kendi PostgreSQL şifrenle değiştir.
+`.env` içindeki `DB_PASSWORD` değerini kendi PostgreSQL şifrenle, `JWT_SECRET`
+değerini de rastgele bir anahtarla değiştir (`.env.example`'da nasıl üretileceği yazıyor).
+`JWT_SECRET` boş bırakılırsa geliştirme anahtarı kullanılır ve sunucu açılırken uyarı verir.
 Veritabanının kurulu olması gerekir (ana README → *Veritabanını kur*).
+
+> Daha önce kurduysan `pip install -r backend/requirements.txt` komutunu tekrar çalıştır
+> (giriş sistemi için `bcrypt` ve `PyJWT` eklendi).
 
 ## Çalıştırma
 
@@ -40,22 +45,64 @@ python -m backend
 
 ## Uç noktalar
 
+🔒 = giriş gerekir: `Authorization: Bearer <access_token>` başlığı gönderilir.
+Swagger'da (`/docs`) önce `/api/auth/login` çalıştır, sağ üstteki **Authorize**
+düğmesine `access_token` değerini yapıştır.
+
 | Metot | Adres | Açıklama |
 | :--- | :--- | :--- |
 | `GET` | `/api/health` | Sunucu ve veritabanı bağlantısı |
+| `POST` | `/api/auth/register` | Kayıt ol. Gövde: `first_name, last_name, email, password, phone?`. Cevapta token da döner (doğrudan giriş yapılmış olur). |
+| `POST` | `/api/auth/login` | Giriş yap. Gövde: `{"email": "...", "password": "..."}` → `{access_token, token_type, expires_in, user}` |
+| `GET` | `/api/auth/me` 🔒 | Giriş yapan kullanıcının bilgileri |
 | `GET` | `/api/airports` | Havalimanları ve koordinatları |
-| `GET` | `/api/flights?from=IST&to=ESB&date=2026-11-15` | Uçuş arama (parametreler isteğe bağlı). İptal edilen uçuşlar da `status: "CANCELLED"` ile gelir; arayüz bunları "İptal" rozetiyle gösterir ve koltuk seçtirmez. |
+| `GET` | `/api/flights?from=IST&to=ESB&date=YYYY-MM-DD` | Uçuş arama (parametreler isteğe bağlı). İptal edilen uçuşlar da `status: "CANCELLED"` ile gelir; arayüz bunları "İptal" rozetiyle gösterir ve koltuk seçtirmez. |
 | `GET` | `/api/flights/{id}` | Tek uçuş |
 | `GET` | `/api/flights/{id}/seats` | Koltuk haritası |
-| `POST` | `/api/seats/{id}/lock` | Koltuğu 10 dk tut. Gövde: `{"session_id": "...", "expected_version": 3}` |
-| `DELETE` | `/api/seats/{id}/lock?session_id=...` | Koltuğu bırak |
-| `GET` | `/api/bookings/pnr/{pnr}?last_name=...` | PNR ile bilet sorgula |
-| `GET` | `/api/bookings/pnr/{pnr}/pdf?last_name=...` | Bilet PDF'ini indir |
+| `POST` | `/api/seats/{id}/lock` | Koltuğu 10 dk tut. Gövde: `{"session_id": "...", "expected_version": 3}` (giriş yapıldıysa `session_id` gerekmez) |
+| `DELETE` | `/api/seats/{id}/lock?session_id=...` | Koltuğu bırak (giriş yapıldıysa `session_id` gerekmez) |
+| `POST` | `/api/bookings` 🔒 | Kilitli koltuğu satın al, PNR üret |
+| `GET` | `/api/bookings/my` 🔒 | Biletlerim (iptal edilenler dahil, en yenisi önce) |
+| `GET` | `/api/bookings/pnr/{pnr}?last_name=...` | PNR + soyad ile bilet sorgula (soyad zorunlu) |
+| `GET` | `/api/bookings/pnr/{pnr}/pdf?last_name=...` | Bilet PDF'ini indir (soyad zorunlu) |
+| `PATCH` | `/api/bookings/pnr/{pnr}/cancel` 🔒 | Bileti iptal et, koltuğu tekrar satışa aç |
+
+**Giriş:** Şifreler bcrypt ile saklanır, girişte 120 dakika (`JWT_EXPIRE_MINUTES`)
+geçerli bir JWT verilir. Yanlış e-posta ile yanlış şifre aynı cevabı (`INVALID_CREDENTIALS`)
+döner; böylece hangi e-postanın kayıtlı olduğu anlaşılmaz.
 
 **Koltuk kilitleme:** `expected_version` gönderilirse *optimistic locking*
 (koltuğun `version` değeri değiştiyse istek reddedilir), gönderilmezse
-*pessimistic locking* (`SELECT ... FOR UPDATE`) kullanılır. Giriş sistemi
-eklenene kadar `session_id` değerini istemci üretir (örn. `crypto.randomUUID()`).
+*pessimistic locking* (`SELECT ... FOR UPDATE`) kullanılır. Kilidin sahibi:
+
+- Token gönderildiyse **giriş yapan kullanıcı** (cevaptaki `session_id` = `user:<id>`).
+- Token yoksa istemcinin ürettiği `session_id` (örn. `crypto.randomUUID()`).
+  `user:` ile başlayan değerler kabul edilmez; başkasının kilidi taklit edilemesin diye.
+
+**Bilet satın alma akışı:**
+
+1. `POST /api/seats/{id}/lock`: koltuğu tut (tercihen giriş yaptıktan sonra).
+2. `POST /api/bookings` 🔒 ile satın al:
+
+   ```json
+   {
+     "seat_id": 15,
+     "passenger_first_name": "Ayşe",
+     "passenger_last_name": "Işık",
+     "passenger_identity_number": "12345678901",
+     "passenger_email": "ayse@example.com",
+     "passenger_phone": "+905551234567"
+   }
+   ```
+
+   Koltuk giriş yapmadan önce (anonim `session_id` ile) tutulduysa gövdeye o
+   `session_id` de eklenir. Fiyat (`base_price × price_multiplier`) ve PNR sunucuda
+   tek bir transaction içinde hesaplanır; cevap PNR sorgusuyla aynı biçimdedir (201).
+
+**Bilet iptali:** Yalnızca bileti alan kullanıcı ya da `ADMIN` iptal edebilir; başkasının
+bileti `404` döner. Kalkışı geçmiş uçuşlar iptal edilemez (`FLIGHT_DEPARTED`), havayolunun
+iptal ettiği uçuşların biletleri her zaman iptal edilebilir. İptal edilen koltuk tekrar
+`AVAILABLE` olur; biletin PDF'i "iptal" ibaresiyle indirilmeye devam eder.
 
 **Hatalar** her zaman aynı biçimde döner:
 
@@ -65,9 +112,10 @@ eklenene kadar `session_id` değerini istemci üretir (örn. `crypto.randomUUID(
 
 | HTTP | Ne zaman |
 | :-: | :--- |
+| 401 | Giriş gerekli (`NOT_AUTHENTICATED`), token geçersiz (`INVALID_TOKEN`) / süresi dolmuş (`TOKEN_EXPIRED`), e-posta veya şifre hatalı (`INVALID_CREDENTIALS`) |
 | 404 | Uçuş, koltuk veya bilet bulunamadı |
-| 409 | Koltuk dolu / başkası tutuyor / sürüm değişmiş / uçuş iptal veya geçmiş / kilit sınırı |
-| 422 | Geçersiz parametre (örn. `from=ISTX`, aynı kalkış-varış, hatalı tarih) |
+| 409 | Koltuk dolu / başkası tutuyor / sürüm değişmiş / uçuş iptal veya geçmiş / kilit sınırı / koltuk kilitli değil (`SEAT_NOT_LOCKED`) / e-posta kayıtlı (`EMAIL_ALREADY_EXISTS`) / bilet zaten iptal (`ALREADY_CANCELLED`) / uçuş kalktı (`FLIGHT_DEPARTED`) |
+| 422 | Geçersiz parametre (örn. `from=ISTX`, aynı kalkış-varış, hatalı tarih, eksik `last_name`, `session_id` yok) |
 | 503 | Veritabanına bağlanılamıyor veya sunucu yoğun |
 
 422 cevaplarında hangi alanların hatalı olduğu ayrıca `errors` listesinde verilir:
@@ -86,8 +134,9 @@ asıl veritabanına dokunmaz. PostgreSQL çalışmıyorsa testler atlanır.
 python -m pytest backend/tests -v
 ```
 
-## Henüz yapılmayanlar
+## Örnek veriler
 
-- Kayıt / giriş (`/api/auth/*`) ve kilitlerin giriş yapan kullanıcıya bağlanması
-- Bilet satın alma (`POST /api/bookings`), biletlerim, bilet iptali
-- PNR sorgusunda soyadının zorunlu hale getirilmesi
+`seed.sql` uçuşları sabit bir tarihe değil, **script'in çalıştırıldığı günden 7, 8 ve
+9 gün sonrasına** kurar; böylece örnek uçuşlar geçmişte kalmaz. Uçuşlar geçmişte
+kaldıysa (koltuk kilitlerken `FLIGHT_CANCELLED_OR_PAST` alıyorsan) `schema.sql` ve
+`seed.sql`'i tekrar çalıştırman yeterli.

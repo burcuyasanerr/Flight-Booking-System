@@ -48,12 +48,12 @@ Kullanıcı kayıt olup giriş yapar, kalkış-varış havalimanı ve tarih seç
 | Modül | Durum | Not |
 | :--- | :-: | :--- |
 | Veritabanı şeması ve örnek veriler | ✅ | `database/` |
-| Kullanıcı kayıt / giriş (backend) | ⏳ | |
+| Kullanıcı kayıt / giriş (backend) | ✅ | `backend/` (bcrypt + JWT) |
 | Uçuş arama API | ✅ | `backend/` |
 | Koltuk haritası ve kilitleme API | ✅ | `backend/` |
 | PNR sorgulama ve PDF indirme API | ✅ | `backend/` |
-| Bilet satın alma API | ⏳ | |
-| Arayüz (arama, koltuk seçimi, ödeme) | 🚧 | Arama, koltuk seçimi/kilitleme ve PNR sorgusu API'ye bağlı; ödeme bekliyor |
+| Bilet satın alma, biletlerim, iptal API | ✅ | `backend/` |
+| Arayüz (arama, koltuk seçimi, ödeme) | 🚧 | Arama, koltuk seçimi/kilitleme ve PNR sorgusu API'ye bağlı; giriş, ödeme, biletlerim ekranları ve PNR sorgusuna soyad alanı bekliyor |
 | Harita görselleştirme | ✅ | `frontend/` (havalimanları ve rotalar API'den) |
 | Koltuk kilitleme (concurrency) | ✅ | `concurrency/` |
 | PNR üretimi ve PDF bilet | ✅ | `ticket_pdf/` |
@@ -144,7 +144,7 @@ pip install -r backend/requirements.txt
 cp .env.example .env
 ```
 
-`.env` içindeki `DB_PASSWORD` değerini kendi PostgreSQL şifrenle değiştir. Sonra sunucuyu başlat:
+`.env` içindeki `DB_PASSWORD` değerini kendi PostgreSQL şifrenle, `JWT_SECRET` değerini de rastgele bir anahtarla değiştir. Sonra sunucuyu başlat:
 
 ```bash
 python -m backend
@@ -185,10 +185,11 @@ Tarayıcıda http://localhost:5173 adresini aç. Veriler backend'den (`http://lo
 | 🛠️ Yönetici | `admin@team19.com` / `Admin1234!` |
 | 🎫 Test bileti | PNR **`TK19AB`** · TK-2101 · İstanbul → Ankara · Koltuk 1A · 2175,00 TL |
 | 🛫 Havalimanları | 9 adet: IST, SAW, ESB, ADB, AYT, TZX, DLM, GZT, ADA |
-| 📅 Uçuşlar | 10 adet, **15–17 Kasım 2026** arası |
+| 📅 Uçuşlar | 10 adet, `seed.sql`'in çalıştırıldığı günden **7, 8 ve 9 gün sonra** |
 | 💺 Koltuklar | Her uçuşta 36 (1–2. sıra Business ×1.5, 3–6. sıra Economy) |
 
 > Arama yaparken bu tarihleri kullanın. Başka tarihlerde uçuş olmadığı için sonuç boş döner.
+> Uçuşlar geçmişte kaldıysa `schema.sql` ve `seed.sql`'i tekrar çalıştırmanız yeterli; tarihler yeniden ileriye kurulur.
 
 ---
 
@@ -219,36 +220,36 @@ erDiagram
 ## 🔌 API Uç Noktaları
 
 > ✅ çalışıyor · ⏳ henüz yapılmadı. Çalışan uç noktaları denemek için: http://localhost:5000/docs
-> 🔒 = giriş yapmış olmak gerekecek (`Authorization: Bearer <token>`). Giriş sistemi gelene kadar koltuk kilitleri `session_id` ile çalışır.
+> 🔒 = giriş yapmış olmak gerekir (`Authorization: Bearer <token>`). Koltuk kilitleme girişsiz de çalışır (`session_id` ile); giriş yapılmışsa kilit kullanıcıya bağlanır.
 
 ### Kimlik doğrulama
 
 | Metot | Adres | Açıklama | Durum |
 | :--- | :--- | :--- | :-: |
-| `POST` | `/api/auth/register` | Kayıt ol | ⏳ |
-| `POST` | `/api/auth/login` | Giriş yap, token döner | ⏳ |
-| `GET` | `/api/auth/me` 🔒 | Giriş yapan kullanıcının bilgileri | ⏳ |
+| `POST` | `/api/auth/register` | Kayıt ol | ✅ |
+| `POST` | `/api/auth/login` | Giriş yap, token döner | ✅ |
+| `GET` | `/api/auth/me` 🔒 | Giriş yapan kullanıcının bilgileri | ✅ |
 
 ### Uçuşlar ve koltuklar
 
 | Metot | Adres | Açıklama | Durum |
 | :--- | :--- | :--- | :-: |
 | `GET` | `/api/airports` | Tüm havalimanları ve koordinatları | ✅ |
-| `GET` | `/api/flights?from=IST&to=ESB&date=2026-11-15` | Uçuş arama | ✅ |
+| `GET` | `/api/flights?from=IST&to=ESB&date=YYYY-MM-DD` | Uçuş arama | ✅ |
 | `GET` | `/api/flights/:id` | Tek uçuş detayı | ✅ |
 | `GET` | `/api/flights/:id/seats` | Koltuk haritası | ✅ |
-| `POST` | `/api/seats/:id/lock` 🔒 | Koltuğu geçici olarak tut | ✅ |
-| `DELETE` | `/api/seats/:id/lock` 🔒 | Koltuğu bırak | ✅ |
+| `POST` | `/api/seats/:id/lock` | Koltuğu geçici olarak tut | ✅ |
+| `DELETE` | `/api/seats/:id/lock` | Koltuğu bırak | ✅ |
 
 ### Biletler
 
 | Metot | Adres | Açıklama | Durum |
 | :--- | :--- | :--- | :-: |
-| `POST` | `/api/bookings` 🔒 | Bileti satın al, PNR üret | ⏳ |
-| `GET` | `/api/bookings/my` 🔒 | Biletlerim | ⏳ |
-| `GET` | `/api/bookings/pnr/:pnr` | PNR ile bilet sorgula | ✅ |
-| `GET` | `/api/bookings/pnr/:pnr/pdf` | Bilet PDF'ini indir | ✅ |
-| `PATCH` | `/api/bookings/pnr/:pnr/cancel` 🔒 | Bileti iptal et | ⏳ |
+| `POST` | `/api/bookings` 🔒 | Bileti satın al, PNR üret | ✅ |
+| `GET` | `/api/bookings/my` 🔒 | Biletlerim | ✅ |
+| `GET` | `/api/bookings/pnr/:pnr?last_name=` | PNR + soyad ile bilet sorgula | ✅ |
+| `GET` | `/api/bookings/pnr/:pnr/pdf?last_name=` | Bilet PDF'ini indir | ✅ |
+| `PATCH` | `/api/bookings/pnr/:pnr/cancel` 🔒 | Bileti iptal et | ✅ |
 
 ---
 

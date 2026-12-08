@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.config import settings
 from backend.errors import register_error_handlers
-from backend.routers import airports, bookings, flights, seats
+from backend.routers import airports, auth, bookings, flights, seats
 from backend.schemas import HealthResponse
 from backend.services import db_manager, lock_manager
 from concurrency.lock_manager import BackgroundLockCleaner
@@ -48,8 +48,13 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Flight Ticket Purchasing System API",
-    description="CEN317 Engineering Design · Team 19 — uçuş arama, koltuk kilitleme ve PNR/PDF bilet servisi.",
-    version="0.1.0",
+    description=(
+        "CEN317 Engineering Design · Team 19 — kayıt/giriş, uçuş arama, koltuk kilitleme, "
+        "bilet satın alma ve PNR/PDF bilet servisi.\n\n"
+        "🔒 işaretli uç noktalar için önce `/api/auth/login` ile giriş yapıp sağ üstteki "
+        "**Authorize** düğmesine `access_token` değerini yapıştırın."
+    ),
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -63,7 +68,7 @@ app.add_middleware(
 
 register_error_handlers(app)
 
-for router in (airports.router, flights.router, seats.router, bookings.router):
+for router in (auth.router, airports.router, flights.router, seats.router, bookings.router):
     app.include_router(router, prefix=settings.api_prefix)
 
 

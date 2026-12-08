@@ -18,6 +18,10 @@ except ImportError:  # python-dotenv kurulu değilse ortam değişkenleri kullan
     pass
 
 
+# HS256 için en az 32 karakter olmalı
+DEV_JWT_SECRET = "gelistirme-icin-gizli-anahtar-lutfen-degistirin"
+
+
 def _split(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
@@ -39,6 +43,10 @@ class Settings:
     )
     # Süresi dolan koltuk kilitlerini arka planda temizleyen iş parçacığı
     lock_cleaner_enabled: bool = _bool(os.getenv("LOCK_CLEANER_ENABLED", "true"))
+    # Giriş token'ı (JWT). Gerçek ortamda JWT_SECRET mutlaka .env'de değiştirilmeli.
+    jwt_secret: str = os.getenv("JWT_SECRET", DEV_JWT_SECRET)
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", "120"))
 
 
 settings = Settings()

@@ -1,7 +1,10 @@
-from fastapi import APIRouter, Body, Path, Query
+from typing import Optional
 
+from fastapi import APIRouter, Body, Depends, Path, Query
+
+from backend.auth import get_optional_user, resolve_lock_owner
 from backend.errors import api_error
-from backend.schemas import ErrorResponse, LockRequest, LockResponse, ReleaseResponse
+from backend.schemas import ErrorResponse, LockRequest, LockResponse, ReleaseResponse, User
 from backend.services import lock_manager
 
 router = APIRouter(tags=["Koltuk kilitleme"])
@@ -16,20 +19,29 @@ CONFLICT_STATUS = {
     "/seats/{seat_id}/lock",
     response_model=LockResponse,
     summary="Koltuğu geçici olarak tut",
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
-def lock_seat(seat_id: int = Path(gt=0), body: LockRequest = Body(...)):
+def lock_seat(
+    seat_id: int = Path(gt=0),
+    body: Optional[LockRequest] = Body(None),
+    user: Optional[User] = Depends(get_optional_user),
+):
     """
-    Koltuğu `LOCK_DURATION_MINUTES` (varsayılan 10) dakika boyunca bu oturuma ayırır.
-    Aynı oturum tekrar isterse süre uzatılır.
+    Koltuğu `LOCK_DURATION_MINUTES` (varsayılan 10) dakika boyunca ayırır.
+    Aynı sahip tekrar isterse süre uzatılır.
+
+    **Kilidin sahibi:** `Authorization: Bearer <token>` gönderilirse giriş yapan kullanıcı
+    (cevaptaki `session_id` = `user:<id>`), gönderilmezse gövdedeki `session_id`.
 
     Olası çakışma kodları (409): `ALREADY_BOOKED`, `LOCKED_BY_ANOTHER_USER`,
     `VERSION_MISMATCH_RACE_CONDITION`, `FLIGHT_CANCELLED_OR_PAST`, `MAX_LOCK_LIMIT_REACHED`.
     """
+    body = body or LockRequest()
+    owner = resolve_lock_owner(user, body.session_id)
     if body.expected_version is not None:
-        result = lock_manager.lock_seat_optimistic(seat_id, body.session_id, body.expected_version)
+        result = lock_manager.lock_seat_optimistic(seat_id, owner, body.expected_version)
     else:
-        result = lock_manager.lock_seat_pessimistic(seat_id, body.session_id)
+        result = lock_manager.lock_seat_pessimistic(seat_id, owner)
 
     if not result.success:
         code = result.conflict_reason or "LOCK_FAILED"
@@ -37,7 +49,7 @@ def lock_seat(seat_id: int = Path(gt=0), body: LockRequest = Body(...)):
 
     return LockResponse(
         seat_id=seat_id,
-        session_id=body.session_id,
+        session_id=owner,
         locked_until=result.locked_until,
         version=result.new_version,
         message=result.message,
@@ -48,14 +60,18 @@ def lock_seat(seat_id: int = Path(gt=0), body: LockRequest = Body(...)):
     "/seats/{seat_id}/lock",
     response_model=ReleaseResponse,
     summary="Koltuğu bırak",
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
 def release_seat(
     seat_id: int = Path(gt=0),
-    session_id: str = Query(min_length=1, max_length=100, description="Kilidi alan oturum"),
+    session_id: Optional[str] = Query(
+        None, min_length=1, max_length=100, description="Giriş yapılmadıysa kilidi alan oturum"
+    ),
+    user: Optional[User] = Depends(get_optional_user),
 ):
-    """Yalnızca kilidi alan oturum koltuğu bırakabilir."""
-    result = lock_manager.release_seat_lock(seat_id, session_id)
+    """Yalnızca kilidi alan kullanıcı (veya giriş yapılmadıysa oturum) koltuğu bırakabilir."""
+    owner = resolve_lock_owner(user, session_id)
+    result = lock_manager.release_seat_lock(seat_id, owner)
     if not result.success:
         # Neden başarısız olduğunu ayırt etmek için koltuk yalnızca bu durumda sorgulanır
         if lock_manager.get_seat(seat_id) is None:

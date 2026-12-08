@@ -1,3 +1,5 @@
+from backend.tests.conftest import DAY1
+
 FLIGHT_KEYS = {
     "flight_id", "flight_number", "departure_time", "arrival_time", "base_price", "status",
     "departure_code", "departure_city", "departure_airport", "departure_lat", "departure_lng",
@@ -23,12 +25,12 @@ def test_airports(client):
 
 
 def test_search_flights_by_route_and_date(client):
-    response = client.get("/api/flights", params={"from": "IST", "to": "ESB", "date": "2026-11-15"})
+    response = client.get("/api/flights", params={"from": "IST", "to": "ESB", "date": DAY1})
     assert response.status_code == 200
     flights = response.json()
     assert [f["flight_number"] for f in flights] == ["TK-2101", "TK-2105"]  # kalkış saatine göre sıralı
     assert set(flights[0]) == FLIGHT_KEYS
-    assert flights[0]["departure_time"] == "2026-11-15T08:30:00"
+    assert flights[0]["departure_time"] == f"{DAY1}T08:30:00"
     assert flights[0]["base_price"] == 1450.0
     assert flights[0]["available_seats"] == 35  # 1A satılmış
 
@@ -36,7 +38,7 @@ def test_search_flights_by_route_and_date(client):
 def test_search_is_case_insensitive_and_filters_optional(client):
     assert len(client.get("/api/flights", params={"from": "ist", "to": "esb"}).json()) == 2
     assert len(client.get("/api/flights").json()) == 10
-    assert client.get("/api/flights", params={"date": "2026-12-01"}).json() == []
+    assert client.get("/api/flights", params={"date": "2020-01-01"}).json() == []
 
 
 def test_search_validation(client):
@@ -82,9 +84,9 @@ def test_validation_errors_use_common_format(client):
     assert "from" in detail["message"]
     assert detail["errors"][0]["field"] == "from"
 
-    missing_body = client.post("/api/seats/1/lock", json={}).json()["detail"]
-    assert missing_body["code"] == "VALIDATION_ERROR"
-    assert missing_body["errors"][0]["field"] == "session_id"
+    bad_body = client.post("/api/seats/1/lock", json={"expected_version": 0}).json()["detail"]
+    assert bad_body["code"] == "VALIDATION_ERROR"
+    assert bad_body["errors"][0]["field"] == "expected_version"
 
 
 def test_cancelled_flights_are_listed_with_status(client, fresh_db):
@@ -94,5 +96,5 @@ def test_cancelled_flights_are_listed_with_status(client, fresh_db):
     with db_manager.get_cursor() as cursor:
         cursor.execute("UPDATE flights SET status = 'CANCELLED' WHERE flight_number = 'TK-2105';")
 
-    flights = client.get("/api/flights", params={"from": "IST", "to": "ESB", "date": "2026-11-15"}).json()
+    flights = client.get("/api/flights", params={"from": "IST", "to": "ESB", "date": DAY1}).json()
     assert {f["flight_number"]: f["status"] for f in flights} == {"TK-2101": "SCHEDULED", "TK-2105": "CANCELLED"}

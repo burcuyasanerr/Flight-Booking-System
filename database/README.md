@@ -344,3 +344,4 @@ ORDER BY v.departure_time;
 | Tarih | Değişiklik |
 | :--- | :--- |
 | 22.10.2026 | İlk sürüm: `airports`, `flights`, `flight_seats`, `users`, `bookings`, `v_flight_search` |
+| 08.12.2026 | `seed.sql`: uçuş tarihleri sabit değil, çalıştırıldığı günden 7–9 gün sonrasına kurulur |
