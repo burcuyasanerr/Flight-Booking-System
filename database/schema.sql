@@ -99,6 +99,9 @@ CREATE TABLE flight_seats (
 );
 
 CREATE INDEX idx_flight_seats_flight_status ON flight_seats (flight_id, status);
+-- Süresi dolmuş kilitleri temizleyen arka plan görevi (60 sn'de bir) tüm koltukları
+-- taramasın diye yalnızca kilitli koltukları içeren küçük bir indeks
+CREATE INDEX idx_flight_seats_locked ON flight_seats (locked_until) WHERE status = 'LOCKED';
 
 -- Kullanıcılar
 -- Şifre düz tutulmaz, backend bcrypt hash'ini yazar.

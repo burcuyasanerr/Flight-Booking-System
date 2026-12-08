@@ -193,7 +193,7 @@ SELECT s.flight_number, al.id, da.id, aa.id,
            * CASE EXTRACT(ISODOW FROM d.day)::INT WHEN 5 THEN 1.20 WHEN 7 THEN 1.20 WHEN 6 THEN 1.10 ELSE 1.00 END
            * CASE WHEN s.dep BETWEEN '07:00' AND '09:59' OR s.dep BETWEEN '17:00' AND '20:59' THEN 1.15 ELSE 1.00 END
            * CASE WHEN d.day - CURRENT_DATE < 2 THEN 1.25 ELSE 1.00 END
-           * (1 + (abs(hashtext(s.flight_number || d.day::TEXT)) % 5) * 0.03)
+           * (1 + (abs(hashtext(s.flight_number || d.day::TEXT)::BIGINT) % 5) * 0.03)
            / 10) * 10,
        36
 FROM flight_schedule s
