@@ -1,0 +1,123 @@
+# Flight Ticket Purchasing System – Proje Raporu (Team 19)
+
+**Ders:** CEN317 Engineering Design · **Ekip:** Team 19
+
+---
+
+## 1. Proje Özeti ve Gereksinimler
+
+Kullanıcının kalkış–varış noktası ve tarih seçerek uçuş aradığı, harita üzerinde rotaları gördüğü, koltuk haritasından boş koltuğunu seçip kilitlediği, yolcu bilgileriyle satın alma işlemini tamamladığı ve 6 haneli PNR koduna ait elektronik biletini PDF olarak indirebildiği web uygulaması.
+
+### Zorunlu ve Kritik Gereksinimler
+1. **Uçuş Arama:** Havalimanı kodu veya şehir + tarih ile uçuş listeleme; geçmiş ve iptal edilmiş uçuşların doğru yönetimi.
+2. **Harita Görselleştirme (2. Üye):** Leaflet + OpenStreetMap ile havalimanları ve uçuş güzergâhlarının harita üzerinde çizilmesi.
+3. **Koltuk Seçimi & Concurrency Yönetimi (3. Üye):** Aynı anda aynı koltuğa tıklayan kullanıcılardan yalnızca birinin koltuğu alabilmesi; diğerlerinin `409 Conflict` uyarısı alması.
+4. **Bilet Satın Alma & PNR + PDF Çıktısı (3. Üye):** Ödeme onayında tek transaction içinde 6 haneli PNR üretilmesi (`0/O/1/I` hariç) ve Türkçe karakter + QR kod + Code128 barkod destekli A4 PDF bilet indirilmesi.
+5. **Ek Özellikler (Tamamlanan Backend):** Kullanıcı kayıt/giriş (`bcrypt` + JWT), "Biletlerim", PNR + soyad ile bilet sorgulama (hatalı deneme sınırlı) ve bilet iptali.
+
+---
+
+## 2. Sistem Mimarisi
+
+```mermaid
+flowchart LR
+    FE["Frontend (React + Vite :5173)\nArama, Harita (Leaflet), Koltuk Haritası"]
+    BE["Backend (FastAPI :5000/api)\nAuth, Flights, Seats, Bookings"]
+    CON["concurrency/\nOptimistic & Pessimistic Locking\nThreadedConnectionPool"]
+    PDF["ticket_pdf/\nPNR Üretici + ReportLab PDF & QR"]
+    DB[("PostgreSQL 17\nflight_booking")]
+
+    FE -- "HTTP / JSON" --> BE
+    BE --> CON
+    BE --> PDF
+    CON -- "psycopg2" --> DB
+    PDF -- "psycopg2" --> DB
+```
+
+### Ekip ve Görev Dağılımı
+- **1. Üye (Burcu Yaşaner):** `database/`, `backend/` — PostgreSQL şeması, 30 günlük haftalık tarife seed verisi, FastAPI REST uç noktaları, JWT kimlik doğrulama, hata yönetimi ve rate limiting.
+- **2. Üye (Melike Yıldız):** `frontend/` — React + Vite arayüzü, Leaflet harita görselleştirmesi, koltuk haritası ve API entegrasyonu.
+- **3. Üye (Bahri Yıldırım):** `concurrency/`, `ticket_pdf/`, testler, CI ve raporlama — Optimistic/Pessimistic koltuk kilitleme, yarış koşulu simülatörü, PNR üretimi, ReportLab PDF bilet/biniş kartı üretimi ve yük testleri.
+
+---
+
+## 3. Veritabanı Şeması
+
+Veritabanı PostgreSQL 17 üzerinde `Europe/Istanbul` saat dilimine sabitlenmiştir ve 6 tablo + 1 view içerir:
+
+- `airports`: 20 havalimanı (`iata_code`, `city`, `latitude`, `longitude`).
+- `airlines`: 3 havayolu (`TK`, `PC`, `VF`), uçak altı ve kabin bagajı hakları.
+- `flights`: Haftalık tarifenin 30 güne uygulanmasıyla ~1.850 uçuş ve 1–10 numaralı sabit test uçuşları.
+- `flight_seats`: Her uçuşta 36 koltuk (1–2. sıra Business `×1.50`, 3–6. sıra Economy), `status` (`AVAILABLE`/`LOCKED`/`BOOKED`), `locked_by_session`, `locked_until`, `version` ve `idx_flight_seats_locked` kısmi indeksi.
+- `users`: Kayıtlı kullanıcılar (`bcrypt` şifre özeti, `USER`/`ADMIN` rolü).
+- `bookings`: `pnr_code` (`UNIQUE`), `uq_active_booking_per_seat` kısmi tekil indeksi (iptal edilen koltuk tekrar satılabilir), `fk_booking_seat_flight` bileşik yabancı anahtarı, yolcu bilgileri ve sunucuda hesaplanan `total_price`.
+- `v_flight_search`: Uçuş, havayolu, koordinat ve güncel boş koltuk sayılarını birleştiren görünüm.
+
+---
+
+## 4. Concurrency (Eşzamanlılık) Çözümü ve Test Sonuçları
+
+### 4.1 Kilitleme Mimarisi
+1. **Optimistic Locking (İyimser Kilitleme):** `flight_seats.version` sayacı ve `WHERE version = %s AND (status = 'AVAILABLE' OR (status = 'LOCKED' AND locked_until < now()))` koşuluyla atomik güncelleme. Çakışmada `VERSION_MISMATCH_RACE_CONDITION` veya `LOCKED_BY_ANOTHER_USER` (`409`) döner.
+2. **Pessimistic Locking (Kötümser Kilitleme):** `SELECT ... FROM flight_seats ... FOR UPDATE` ile satır transaction sonuna kadar kilitlenir; aynı anda gelen ikinci istek bekler ve kilidi alamayıp `409` alır.
+3. **Süre Aşımı ve Arka Plan Temizliği:** Kilit süreleri veritabanı `now() + INTERVAL '10 minutes'` ifadesiyle hesaplanır; `BackgroundLockCleaner` süresi dolan kilitleri `idx_flight_seats_locked` indeksi üzerinden periyodik temizler.
+4. **Atomik Satın Alma (`confirm_seat_booking`):** Fiyat sunucuda `flights.base_price * flight_seats.price_multiplier` ile hesaplanır; PNR çakışmasında `SAVEPOINT` ile otomatik yeniden denenir; `bookings` üzerindeki `uq_active_booking_per_seat` veritabanı düzeyinde çift satışı ikinci bir katman olarak engeller.
+
+### 4.2 Önce / Sonra Karşılaştırması (20 Eşzamanlı İstek)
+
+| Strateji | Başarılı Kilit | Engellenen / Çakışan | Hata | Durum |
+| :--- | :---: | :---: | :---: | :--- |
+| Kilitsiz (`SELECT` + `UPDATE` kilitsiz) | **20 / 20** | 0 | 0 | Çift rezervasyon hatası |
+| Optimistic Locking (`version`) | **1 / 20** | 19 | 0 | Tutarlı |
+| Pessimistic Locking (`FOR UPDATE`) | **1 / 20** | 19 | 0 | Tutarlı |
+
+### 4.3 Yüksek Eşzamanlılık Yük Testleri (50 ve 100 Kullanıcı)
+
+PostgreSQL 17 (`max_connections = 100`) ve `ThreadedConnectionPool(min=5, max=20)` ile yapılan ölçümler:
+
+| Test Türü | Kullanıcı | Mod | Başarılı | Çakışma (`409`) | Havuz Hatası / `503` | Süre (ms) |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: |
+| CLI Tek Koltuk | 50 | Optimistic | 1 | 19 | 30 (`PoolError`) | 973.95 |
+| CLI Tek Koltuk | 50 | Pessimistic | 1 | 19 | 30 (`PoolError`) | 1028.87 |
+| CLI Tek Koltuk | 100 | Optimistic | 1 | 19 | 80 (`PoolError`) | 938.60 |
+| CLI Tek Koltuk | 100 | Pessimistic | 1 | 19 | 80 (`PoolError`) | 1345.34 |
+| CLI Çoklu Uçuş (10 uçuş, `max_conn=20`) | 50 | Optimistic | 10 | 10 | 30 (`PoolError`) | 836.45 |
+| CLI Çoklu Uçuş (10 uçuş, `max_conn=60`) | 50 | Optimistic | 10 | 40 | **0** | 2438.64 |
+| HTTP `POST /api/seats/2/lock` | 50 | Optimistic | 1 (`200`) | 34 | 15 (`503 SERVER_BUSY`) | 1073.99 |
+| HTTP `POST /api/seats/2/lock` | 50 | Pessimistic | 1 (`200`) | 49 | 0 | 629.19 |
+| HTTP `POST /api/seats/2/lock` | 100 | Optimistic | 1 (`200`) | 99 | 0 | 1253.78 |
+| HTTP `POST /api/seats/2/lock` | 100 | Pessimistic | 1 (`200`) | 99 | 0 | 1018.03 |
+
+Detaylı değerlendirme ve `DB_MAX_CONN=40–50` / PgBouncer önerisi [`concurrency/README.md`](../../concurrency/README.md) dosyasında yer almaktadır.
+
+---
+
+## 5. PNR Üretimi ve PDF Bilet Çıktısı (`ticket_pdf/`)
+
+- **Güvenli PNR Alfabesi:** `0`, `O`, `1`, `I` karakterleri hariç tutularak 6 haneli kriptografik rastgele PNR kodu üretilir; veritabanı `CHECK (pnr_code ~ '^[A-Z0-9]{6}$')` kuralıyla uyumludur.
+- **Gerçek Havayolu ve Bagaj Verisi:** `TicketService.get_ticket_from_db()` sorgusu `airlines` tablosunu `JOIN` ederek havayolu adını (`Türk Hava Yolları`, `Pegasus`, `AJet`) ve gerçek bagaj hakkını (`checked_baggage_kg` + `cabin_baggage_kg`) PDF'e aktarır.
+- **Türkçe Karakter & Güvenlik:** ReportLab üzerinden Arial/Segoe UI/DejaVu Sans TTF fontları kaydedilir; `tr_upper()` ile `i -> İ`, `ı -> I` dönüşümü ve soyad doğrulaması yapılır; kullanıcı metinleri `xml_escape()` ile korunur.
+- **QR Kod, Code128 Barkod ve İptal Tasarımı:** Sağ kuponda taranabilir QR kod ve kapı tarayıcıları için Code128 barkod bulunur; iptal edilmiş biletlerde kırmızı `İPTAL EDİLMİŞTİR` uyarı bandı gösterilir.
+
+---
+
+## 6. Otomatik Test Özeti
+
+Tüm test paketleri `flight_booking_test` adında izole bir test veritabanı kurup iş bitince siler:
+
+- `ticket_pdf/tests`: **13/13** test başarılı (PNR üretimi, Türkçe karakter/büyük harf dönüşümü, XML kaçışı, iptal bilet düzeni, gerçek havayolu/bagaj eşlemesi ve `TK19AB` canlı PDF metin doğrulaması).
+- `concurrency/tests`: **12/12** test başarılı (modeller, optimistic/pessimistic kilitleme, süre uzatma, süresi dolmuş kilit temizliği, oturum limiti, atomik satın alma, 6 ve 20 eşzamanlı kullanıcı yarış testi, çoklu uçuş testi).
+- `backend/tests`: **77/77** test başarılı (kimlik doğrulama, uçuş arama, günlük fiyat şeridi, rotalar, koltuk kilitleme, satın alma, PNR sorgu sınırı, PDF indirme, iptal).
+- **Toplam:** **102/102** test başarılı.
+
+---
+
+## 7. Ekran Görüntüleri ve Demo Videosu Senaryosu
+
+> **Not:** Arayüz son ekranları tamamlandığında ekran görüntüleri bu klasöre (`docs/rapor/images/`) eklenecektir.
+
+### Önerilen 2–3 Dakikalık Demo Videosu Akışı
+1. **Uçuş Arama ve Harita (0:00–0:35):** İstanbul → Ankara ve yarının tarihi seçilir; uçuşlar ve Leaflet haritası üzerindeki güzergâh gösterilir.
+2. **Eşzamanlı Koltuk Kilitleme – İki Tarayıcı Penceresi (0:35–1:25):** İki farklı tarayıcı penceresinde aynı uçuşun koltuk haritası açılır; aynı koltuğa art arda/aynı anda tıklandığında ilk pencerenin koltuğu kilitlediği, ikinci pencerenin ise `409` uyarısı aldığı gösterilir.
+3. **Satın Alma, PNR ve PDF İndirme (1:25–2:05):** Yolcu bilgileri girilip bilet alınır; üretilen 6 haneli PNR görüntülenir ve indirilen PDF bileti açılır (Türkçe karakterler, havayolu adı, bagaj hakkı, QR kod ve barkod gösterilir).
+4. **İptal, Tekrar Satış ve Concurrency Test Kanıtı (2:05–2:45):** Bilet iptal edilip koltuğun tekrar `AVAILABLE` olduğu ve terminalde `python -m concurrency.cli --simulate --seat 2 --users 20` / `pytest` çıktıları gösterilir.
