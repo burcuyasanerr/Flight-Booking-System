@@ -31,7 +31,11 @@ def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
 FIELD_LABELS = {
     "from": "Kalkış havalimanı",
     "to": "Varış havalimanı",
+    "from_city": "Kalkış şehri",
+    "to_city": "Varış şehri",
     "date": "Tarih",
+    "start": "Başlangıç tarihi",
+    "days": "Gün sayısı",
     "first_name": "Ad",
     "last_name": "Soyad",
     "email": "E-posta",

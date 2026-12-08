@@ -22,7 +22,8 @@ def test_booking_by_pnr(client):
     assert booking["pnr_code"] == "TK19AB"
     assert booking["booking_status"] == "CONFIRMED"
     assert booking["passenger_last_name"] == "Yılmaz"
-    assert booking["flight_number"] == "TK-2101"
+    assert booking["flight_number"] == "TK-2101" and booking["flight_id"] == 1
+    assert booking["airline_code"] == "TK" and booking["airline_name"] == "Türk Hava Yolları"
     assert booking["seat_number"] == "1A" and booking["seat_class"] == "BUSINESS"
     assert booking["total_price"] == 2175.0
     # Kişisel bilgiler cevapta olmamalı

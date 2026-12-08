@@ -56,7 +56,9 @@ düğmesine `access_token` değerini yapıştır.
 | `POST` | `/api/auth/login` | Giriş yap. Gövde: `{"email": "...", "password": "..."}` → `{access_token, token_type, expires_in, user}` |
 | `GET` | `/api/auth/me` 🔒 | Giriş yapan kullanıcının bilgileri |
 | `GET` | `/api/airports` | Havalimanları ve koordinatları |
-| `GET` | `/api/flights?from=IST&to=ESB&date=YYYY-MM-DD` | Uçuş arama (parametreler isteğe bağlı). İptal edilen uçuşlar da `status: "CANCELLED"` ile gelir; arayüz bunları "İptal" rozetiyle gösterir ve koltuk seçtirmez. |
+| `GET` | `/api/flights?from=IST&to=ESB&date=YYYY-MM-DD` | Uçuş arama (parametreler isteğe bağlı). Kalkış/varış için havalimanı kodu (`from`, `to`) **ya da** şehir (`from_city=İstanbul` → IST + SAW, `to_city=Muğla` → DLM + BJV) verilir; ikisi birlikte verilirse `422 CONFLICTING_FILTERS`. Kalkışı geçmiş uçuşlar listelenmez. İptal edilen uçuşlar `status: "CANCELLED"` ile gelir; arayüz bunları "İptal" rozetiyle gösterir ve koltuk seçtirmez. Her uçuşta `airline_name`, `duration_minutes`, `checked_baggage_kg`, `cabin_baggage_kg` da vardır. |
+| `GET` | `/api/flights/daily-prices?from=IST&to=ESB&start=YYYY-MM-DD&days=7` | Tarih şeridi: `start` gününden itibaren her gün için `min_price` ve `flight_count` (o gün uçuş yoksa `null` / `0`). Kalkış ve varış zorunlu (`422 ROUTE_REQUIRED`), `days` 1–31, `start` verilmezse bugün. Şehirle de çalışır. |
+| `GET` | `/api/routes` | Harita için her kalkış-varış çifti bir kez: koordinatlar, `flight_count`, `min_price`. Haritayı `/api/flights` yerine bununla çizin. |
 | `GET` | `/api/flights/{id}` | Tek uçuş |
 | `GET` | `/api/flights/{id}/seats?session_id=...` | Koltuk haritası. Token veya `session_id` gönderilirse kendi tuttuğun koltuklarda `locked_by_me: true` ve `locked_until` döner |
 | `POST` | `/api/seats/{id}/lock` | Koltuğu 10 dk tut. Gövde: `{"session_id": "...", "expected_version": 3}` (giriş yapıldıysa `session_id` gerekmez) |
@@ -165,7 +167,12 @@ veritabanının saat dilimini `Europe/Istanbul` yapar; böylece sunucu UTC'de (�
 
 ## Örnek veriler
 
-`seed.sql` uçuşları sabit bir tarihe değil, **script'in çalıştırıldığı günden 7, 8 ve
-9 gün sonrasına** kurar; böylece örnek uçuşlar geçmişte kalmaz. Uçuşlar geçmişte
-kaldıysa (koltuk kilitlerken `FLIGHT_CANCELLED_OR_PAST` alıyorsan) `schema.sql` ve
-`seed.sql`'i tekrar çalıştırman yeterli.
+`seed.sql` 20 havalimanı, 3 havayolu ve haftalık bir tarife ekler. Tarife sabit bir tarihe
+değil, **script'in çalıştırıldığı günden itibaren 30 gün** boyunca her güne uygulanır (günde
+54–74 uçuş). Fiyatlar güne (Cuma/Pazar pahalı), saate (sabah/akşam pahalı) ve kalkışa kalan
+süreye göre değişir. 30 gün dolduysa ya da koltuk kilitlerken `FLIGHT_CANCELLED_OR_PAST`
+alıyorsan `schema.sql` ve `seed.sql`'i tekrar çalıştırman yeterli.
+
+Testler ve eşzamanlılık simülasyonu için id'si 1–10 olan sabit örnek uçuşlar (TK-2101 vb.)
+her zaman 7, 8 ve 9 gün sonrasındadır; `TK19AB` bileti 1 numaralı uçuştadır. Testler hız için
+tarifeyi 10 güne kurar (`SET seed.days = '10'`).

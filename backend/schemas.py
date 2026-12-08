@@ -5,7 +5,7 @@ Alan adları veritabanındaki kolonlar ve `v_flight_search` view'ı ile aynıdı
 frontend'deki `mock.js` de aynı yapıyı kullanır.
 """
 
-from datetime import datetime
+from datetime import date as date_type, datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -58,8 +58,13 @@ class Flight(BaseModel):
     flight_number: str = Field(examples=["TK-2101"])
     departure_time: datetime
     arrival_time: datetime
+    duration_minutes: int = Field(examples=[75], description="Uçuş süresi (dakika)")
     base_price: float = Field(examples=[1450.0])
     status: FlightStatus
+    airline_code: str = Field(examples=["TK"])
+    airline_name: str = Field(examples=["Türk Hava Yolları"])
+    checked_baggage_kg: int = Field(examples=[20], description="Uçak altı bagaj hakkı (kg)")
+    cabin_baggage_kg: int = Field(examples=[8], description="Kabin bagajı hakkı (kg)")
     departure_code: str
     departure_city: str
     departure_airport: str
@@ -71,6 +76,29 @@ class Flight(BaseModel):
     arrival_lat: float
     arrival_lng: float
     available_seats: int
+
+
+class Route(BaseModel):
+    """Haritada çizilecek rota: önümüzdeki günlerde en az bir uçuşu olan kalkış-varış çifti."""
+
+    departure_code: str = Field(examples=["IST"])
+    departure_city: str
+    departure_lat: float
+    departure_lng: float
+    arrival_code: str = Field(examples=["ESB"])
+    arrival_city: str
+    arrival_lat: float
+    arrival_lng: float
+    flight_count: int = Field(description="Bu rotada kalkışı henüz geçmemiş uçuş sayısı")
+    min_price: float = Field(description="Bu rotadaki en düşük taban fiyat (\"... TL'den başlayan\")")
+
+
+class DailyPrice(BaseModel):
+    """Tarih şeridi için bir günün en düşük fiyatı. O gün uçuş yoksa min_price null olur."""
+
+    date: date_type = Field(examples=["2026-12-15"])
+    flight_count: int
+    min_price: Optional[float] = Field(examples=[1450.0])
 
 
 class Seat(BaseModel):
@@ -138,6 +166,8 @@ class Booking(BaseModel):
     flight_id: int
     flight_number: str
     flight_status: FlightStatus
+    airline_code: str = Field(examples=["TK"])
+    airline_name: str = Field(examples=["Türk Hava Yolları"])
     departure_code: str
     departure_city: str
     departure_time: datetime
