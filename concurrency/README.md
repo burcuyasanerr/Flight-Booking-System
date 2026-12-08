@@ -159,6 +159,9 @@ python -m concurrency.cli --release --seat 2 --session test_user
 # 10 kullanıcının aynı koltuğu kapmaya çalıştığı yarış simülasyonunu çalıştır
 python -m concurrency.cli --simulate --seat 2 --users 10
 
+# 50 kullanıcının 10 farklı uçuşun koltuklarına aynı anda istek attığı çoklu uçuş simülasyonu
+python -m concurrency.cli --multi-flight --flights 10 --users 50
+
 # Süresi dolmuş kilitleri temizle
 python -m concurrency.cli --cleanup
 ```
@@ -167,6 +170,64 @@ python -m concurrency.cli --cleanup
 
 ## 🧪 Testlerin Çalıştırılması
 
+Testler canlı `flight_booking` veritabanına dokunmaz; `backend/tests` ile aynı şekilde geçici `flight_booking_test` veritabanı kurup (`SET seed.days = '10'`) iş bitince siler.
+
 ```bash
-python -m unittest discover -s concurrency/tests
+python -m unittest discover -s concurrency/tests -v
 ```
+
+---
+
+## 📊 Yük Testi Sonuçları ve Bağlantı Havuzu Önerisi
+
+PostgreSQL 17 (`max_connections = 100`) ve varsayılan havuz ayarlarıyla (`DB_MIN_CONN=5`, `DB_MAX_CONN=20`) yapılan ölçümler:
+
+### 1. Önce / Sonra Karşılaştırması (20 Eşzamanlı İstek)
+
+| Senaryo | Başarılı Kilit | Engellenen / Çakışan | Hata | Sonuç |
+| :--- | :---: | :---: | :---: | :--- |
+| Kilitsiz (kontrolsüz `SELECT` + `UPDATE`) | **20 / 20** | 0 | 0 | ❌ Yarış koşulu (çift rezervasyon) |
+| Optimistic Locking (`version` sayacı) | **1 / 20** | 19 | 0 | ✅ Tutarlı |
+| Pessimistic Locking (`SELECT ... FOR UPDATE`) | **1 / 20** | 19 | 0 | ✅ Tutarlı |
+
+### 2. CLI Simülasyonu: Tek Koltukta 50 ve 100 Eşzamanlı Kullanıcı (`--seat 2`, `DB_MAX_CONN=20`)
+
+`threading.Barrier` ile tüm iş parçacıkları aynı milisaniyede tetiklendiğinde, `ThreadedConnectionPool` bekleme/kuyruk yapmadığı için 20 bağlantıyı aşan istekler doğrudan `PoolError` (`connection pool exhausted`) alır:
+
+| Kullanıcı | Mod | Başarılı Kilit | Çakışma Tespiti | Havuz Hatası (`PoolError`) | Süre (ms) |
+| :---: | :--- | :---: | :---: | :---: | :---: |
+| 50 | Optimistic | **1** | 19 | 30 | 973.95 |
+| 50 | Pessimistic | **1** | 19 | 30 | 1028.87 |
+| 100 | Optimistic | **1** | 19 | 80 | 938.60 |
+| 100 | Pessimistic | **1** | 19 | 80 | 1345.34 |
+
+> Hiçbir senaryoda koltuk başına **1'den fazla** başarılı kilit verilmemiştir.
+
+### 3. Çoklu Uçuş Yük Testi (`--multi-flight --flights 10 --users 50`)
+
+10 farklı uçuşun koltuklarına aynı anda 50 istek gönderildiğinde havuz sınırının etkisi daha net görülür:
+
+| `DB_MAX_CONN` | Mod | Başarılı (Hedef: 10) | Çakışma | Havuz Hatası (`PoolError`) | Süre (ms) |
+| :---: | :--- | :---: | :---: | :---: | :---: |
+| 20 | Optimistic | **10** (her uçuşta 1) | 10 | 30 | 836.45 |
+| 20 | Pessimistic | **10** (her uçuşta 1) | 10 | 30 | 1000.03 |
+| 60 | Optimistic | **10** (her uçuşta 1) | 40 | **0** | 2438.64 |
+
+### 4. HTTP API Yük Testi (`POST /api/seats/2/lock`, `uvicorn`, `DB_MAX_CONN=20`)
+
+Backend API katmanında `PoolError` yakalanarak istemciye kontrollü biçimde `503 SERVER_BUSY` döndürülür (`backend/errors.py`):
+
+| Kullanıcı | Mod | `200 OK` | `409 LOCKED_BY_ANOTHER_USER` | `503 SERVER_BUSY` | Süre (ms) |
+| :---: | :--- | :---: | :---: | :---: | :---: |
+| 50 | Optimistic | **1** | 34 | 15 | 1073.99 |
+| 50 | Pessimistic | **1** | 49 | 0 | 629.19 |
+| 100 | Optimistic | **1** | 99 | 0 | 1253.78 |
+| 100 | Pessimistic | **1** | 99 | 0 | 1018.03 |
+
+*(Not: FastAPI/Uvicorn senkron uç noktaları varsayılan 40 iş parçacıklı `anyio` havuzunda çalıştırdığı ve sorgular milisaniyeler içinde bağlantıyı iade ettiği için HTTP katmanında `503 SERVER_BUSY` yalnızca aynı anda >20 aktif DB bağlantısı çakıştığında gözlenir; bu dalgada 50 kullanıcılı Optimistic testte 15 adet `503` gözlenmiştir.)*
+
+### 5. Bağlantı Havuzu Boyutu Önerisi
+
+- **Mevcut varsayılan (`DB_MAX_CONN=20`)**: Yerel geliştirme ve normal trafik için uygundur; ani 50+ eşzamanlı istek patlamalarında `PoolError` / `503 SERVER_BUSY` üreterek veritabanını aşırı yükten korur.
+- **Önerilen uygulama ayarı (`DB_MAX_CONN=40–50`)**: PostgreSQL 17'nin varsayılan `max_connections=100` sınırı altında güvenli bir pay bırakır (pgAdmin, arka plan temizleyici ve diğer bağlantılar için ~50 bağlantı boşta kalır) ve 40–50 kişilik ani yüklerde sıfır `PoolError` sağlar.
+- **100+ eşzamanlı kullanıcı hedefi**: Tek başına `DB_MAX_CONN` değerini 100'ün üzerine çıkarmak PostgreSQL `max_connections` sınırına çarpar. Bunun yerine havuz önüne **PgBouncer** (transaction pooling) konumlandırılması ve `get_connection` içinde kısa beklemeli yeniden deneme / kuyruklama uygulanması önerilir.
