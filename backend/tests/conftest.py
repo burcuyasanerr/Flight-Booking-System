@@ -29,7 +29,9 @@ from backend.services import db_manager, pnr_attempt_limiter  # noqa: E402
 
 DATABASE_DIR = Path(__file__).resolve().parents[2] / "database"
 
-# seed.sql uçuşları bugünden 7, 8 ve 9 gün sonrasına kurar
+SEED_DAYS = 10
+
+# seed.sql sabit örnek uçuşları (id 1-10) bugünden 7, 8 ve 9 gün sonrasına kurar
 DAY1 = (date.today() + timedelta(days=7)).isoformat()
 DAY2 = (date.today() + timedelta(days=8)).isoformat()
 DAY3 = (date.today() + timedelta(days=9)).isoformat()
@@ -53,6 +55,8 @@ def load_schema_and_seed():
     conn = _admin_connection(TEST_DB)
     try:
         with conn.cursor() as cursor:
+            # Tarife testlerde 30 yerine 10 güne kurulur (hız için); sabit örnek uçuşlar 7-9. günlerde
+            cursor.execute(f"SET seed.days = '{SEED_DAYS}';")
             for name in ("schema.sql", "seed.sql"):
                 cursor.execute((DATABASE_DIR / name).read_text(encoding="utf-8"))
     finally:

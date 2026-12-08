@@ -106,10 +106,13 @@ cd Flight-Booking-System
 4. Klasör ikonu ile `database/schema.sql` aç → **F5**
 5. Klasör ikonu ile `database/seed.sql` aç → **F5**
 
-Kontrol için yeni bir Query Tool'da çalıştır, **2 satır** gelmeli:
+Kontrol için yeni bir Query Tool'da çalıştır, **3 satır** gelmeli (TK-2101, TK-2103, TK-2105):
 
 ```sql
-SELECT * FROM v_flight_search WHERE departure_code = 'IST' AND arrival_code = 'ESB';
+SELECT flight_number, airline_name, departure_time, base_price
+FROM v_flight_search
+WHERE departure_code = 'IST' AND arrival_code = 'ESB'
+  AND departure_time::date = CURRENT_DATE + 7;
 ```
 
 > 💡 Veritabanı bozulursa ya da `database/` klasörü güncellenirse 4. ve 5. adımı tekrar çalıştırman yeterli. `schema.sql` her şeyi silip baştan kurar.
@@ -184,12 +187,13 @@ Tarayıcıda http://localhost:5173 adresini aç. Veriler backend'den (`http://lo
 | 👤 Kullanıcı | `ahmet.yilmaz@example.com` / `Test1234!` |
 | 🛠️ Yönetici | `admin@team19.com` / `Admin1234!` |
 | 🎫 Test bileti | PNR **`TK19AB`** · TK-2101 · İstanbul → Ankara · Koltuk 1A · 2175,00 TL |
-| 🛫 Havalimanları | 9 adet: IST, SAW, ESB, ADB, AYT, TZX, DLM, GZT, ADA |
-| 📅 Uçuşlar | 10 adet, `seed.sql`'in çalıştırıldığı günden **7, 8 ve 9 gün sonra** |
+| 🛫 Havalimanları | 20 adet: IST, SAW, ESB, ADB, AYT, TZX, DLM, GZT, ADA, BJV, ASR, DIY, ERZ, VAN, SZF, KYA, MLX, HTY, NAV, EZS |
+| 🏢 Havayolları | 3 adet: Türk Hava Yolları (TK), Pegasus (PC), AJet (VF) |
+| 📅 Uçuşlar | Haftalık tarife (86 sefer, 76 rota), `seed.sql`'in çalıştırıldığı günden itibaren **30 gün** boyunca her güne uygulanır: günde 54–74, toplam ~1.850 uçuş |
 | 💺 Koltuklar | Her uçuşta 36 (1–2. sıra Business ×1.5, 3–6. sıra Economy) |
 
-> Arama yaparken bu tarihleri kullanın. Başka tarihlerde uçuş olmadığı için sonuç boş döner.
-> Uçuşlar geçmişte kaldıysa `schema.sql` ve `seed.sql`'i tekrar çalıştırmanız yeterli; tarihler yeniden ileriye kurulur.
+> Önümüzdeki 30 günün her tarihinde uçuş bulunur. Büyük rotalar her gün, küçük rotalar haftanın belirli günlerinde uçar; fiyat güne ve saate göre değişir.
+> 30 gün dolduysa `schema.sql` ve `seed.sql`'i tekrar çalıştırmanız yeterli; tarihler yeniden ileriye kurulur. **Sunumdan bir gün önce tekrar çalıştırın.**
 
 ---
 
@@ -197,6 +201,7 @@ Tarayıcıda http://localhost:5173 adresini aç. Veriler backend'den (`http://lo
 
 ```mermaid
 erDiagram
+    airlines ||--o{ flights : "uçurur"
     airports ||--o{ flights : "kalkış / varış"
     flights ||--o{ flight_seats : "koltukları"
     users ||--o{ bookings : "satın alır"
@@ -207,11 +212,12 @@ erDiagram
 | Tablo | Ne tutar | En çok kim kullanır |
 | :--- | :--- | :--- |
 | `airports` | Havalimanı kodu, şehir, **enlem/boylam** | Frontend (harita) |
-| `flights` | Uçuş no, kalkış/varış, saatler, fiyat | Herkes |
+| `airlines` | Havayolu kodu, adı, bagaj hakkı | Arama sonuçları |
+| `flights` | Uçuş no, havayolu, kalkış/varış, saatler, fiyat | Herkes |
 | `flight_seats` | Koltuklar, durum (`AVAILABLE` / `LOCKED` / `BOOKED`), kilit bilgisi, `version` | Concurrency |
 | `users` | Kayıtlı kullanıcılar, bcrypt şifre hash'i, rol | Backend (giriş) |
 | `bookings` | PNR, satın alan kullanıcı, yolcu bilgisi, koltuk, fiyat | PDF / PNR |
-| `v_flight_search` | Uçuş + şehirler + koordinatlar + boş koltuk sayısı (view) | Arama, harita |
+| `v_flight_search` | Uçuş + havayolu + şehirler + koordinatlar + süre + boş koltuk sayısı (view) | Arama, harita |
 
 📘 Kolonlar, kurallar ve her ekip üyesi için hazır SQL sorguları: **[database/README.md](database/README.md)**
 
@@ -235,7 +241,9 @@ erDiagram
 | Metot | Adres | Açıklama | Durum |
 | :--- | :--- | :--- | :-: |
 | `GET` | `/api/airports` | Tüm havalimanları ve koordinatları | ✅ |
-| `GET` | `/api/flights?from=IST&to=ESB&date=YYYY-MM-DD` | Uçuş arama | ✅ |
+| `GET` | `/api/flights?from=IST&to=ESB&date=YYYY-MM-DD` | Uçuş arama (havalimanı kodu ya da `from_city`/`to_city` ile şehir) | ✅ |
+| `GET` | `/api/flights/daily-prices?from=IST&to=ESB&start=YYYY-MM-DD&days=7` | Günlük en düşük fiyatlar (tarih şeridi) | ✅ |
+| `GET` | `/api/routes` | Harita için rotalar ("… TL'den başlayan") | ✅ |
 | `GET` | `/api/flights/:id` | Tek uçuş detayı | ✅ |
 | `GET` | `/api/flights/:id/seats` | Koltuk haritası | ✅ |
 | `POST` | `/api/seats/:id/lock` | Koltuğu geçici olarak tut | ✅ |

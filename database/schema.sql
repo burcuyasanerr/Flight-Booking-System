@@ -20,6 +20,7 @@ DROP TABLE IF EXISTS bookings CASCADE;
 DROP TABLE IF EXISTS flight_seats CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
 DROP TABLE IF EXISTS flights CASCADE;
+DROP TABLE IF EXISTS airlines CASCADE;
 DROP TABLE IF EXISTS airports CASCADE;
 DROP FUNCTION IF EXISTS set_updated_at() CASCADE;
 
@@ -35,10 +36,21 @@ CREATE TABLE airports (
     created_at  TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Havayolları (sonuç listesinde havayolu adı ve bagaj hakkı gösterilir)
+CREATE TABLE airlines (
+    id                  SERIAL PRIMARY KEY,
+    iata_code           VARCHAR(2)   UNIQUE NOT NULL CHECK (iata_code ~ '^[A-Z0-9]{2}$'), -- TK, PC, VF
+    name                VARCHAR(100) NOT NULL,
+    checked_baggage_kg  INT NOT NULL DEFAULT 15 CHECK (checked_baggage_kg >= 0), -- uçak altı bagajı
+    cabin_baggage_kg    INT NOT NULL DEFAULT 8  CHECK (cabin_baggage_kg >= 0),
+    created_at          TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Uçuşlar
 CREATE TABLE flights (
     id                    SERIAL PRIMARY KEY,
     flight_number         VARCHAR(15) NOT NULL,                 -- TK-2124
+    airline_id            INT NOT NULL REFERENCES airlines(id) ON DELETE RESTRICT,
     departure_airport_id  INT NOT NULL REFERENCES airports(id) ON DELETE RESTRICT,
     arrival_airport_id    INT NOT NULL REFERENCES airports(id) ON DELETE RESTRICT,
     departure_time        TIMESTAMP NOT NULL,                   -- havalimanı yerel saati
@@ -56,6 +68,8 @@ CREATE TABLE flights (
 -- Kalkış + varış + tarih aramaları için
 CREATE INDEX idx_flights_search
     ON flights (departure_airport_id, arrival_airport_id, departure_time);
+-- Yalnızca tarihle yapılan aramalar ve kalkışı geçmiş uçuşları ayıklamak için
+CREATE INDEX idx_flights_departure_time ON flights (departure_time);
 
 -- Uçuş koltukları
 -- Seçilen koltuk ödeme bitene kadar LOCKED tutulur.
@@ -85,6 +99,9 @@ CREATE TABLE flight_seats (
 );
 
 CREATE INDEX idx_flight_seats_flight_status ON flight_seats (flight_id, status);
+-- Süresi dolmuş kilitleri temizleyen arka plan görevi (60 sn'de bir) tüm koltukları
+-- taramasın diye yalnızca kilitli koltukları içeren küçük bir indeks
+CREATE INDEX idx_flight_seats_locked ON flight_seats (locked_until) WHERE status = 'LOCKED';
 
 -- Kullanıcılar
 -- Şifre düz tutulmaz, backend bcrypt hash'ini yazar.
@@ -151,7 +168,7 @@ CREATE TRIGGER trg_users_updated_at
     BEFORE UPDATE ON users
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- Uçuş arama view'ı: havalimanı bilgileri ve boş koltuk sayısıyla birlikte.
+-- Uçuş arama view'ı: havayolu, havalimanı bilgileri ve boş koltuk sayısıyla birlikte.
 -- Süresi geçmiş kilitler boş sayılır.
 CREATE VIEW v_flight_search AS
 SELECT
@@ -159,8 +176,13 @@ SELECT
     f.flight_number,
     f.departure_time,
     f.arrival_time,
+    (EXTRACT(EPOCH FROM (f.arrival_time - f.departure_time)) / 60)::INT AS duration_minutes,
     f.base_price,
     f.status,
+    al.iata_code        AS airline_code,
+    al.name             AS airline_name,
+    al.checked_baggage_kg,
+    al.cabin_baggage_kg,
     da.iata_code        AS departure_code,
     da.city             AS departure_city,
     da.name             AS departure_airport,
@@ -177,5 +199,6 @@ SELECT
              OR (s.status = 'LOCKED' AND s.locked_until < CURRENT_TIMESTAMP))
     )::INT              AS available_seats
 FROM flights f
+JOIN airlines al ON al.id = f.airline_id
 JOIN airports da ON da.id = f.departure_airport_id
 JOIN airports aa ON aa.id = f.arrival_airport_id;

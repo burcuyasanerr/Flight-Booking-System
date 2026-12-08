@@ -55,6 +55,13 @@ Bağlantı adresi: `postgresql://postgres:<şifre>@localhost:5432/flight_booking
 
 ```mermaid
 erDiagram
+    airlines {
+        int id PK
+        varchar iata_code UK
+        varchar name
+        int checked_baggage_kg
+        int cabin_baggage_kg
+    }
     airports {
         int id PK
         varchar iata_code UK
@@ -66,6 +73,7 @@ erDiagram
     flights {
         int id PK
         varchar flight_number
+        int airline_id FK
         int departure_airport_id FK
         int arrival_airport_id FK
         timestamp departure_time
@@ -104,6 +112,7 @@ erDiagram
         varchar booking_status
     }
 
+    airlines ||--o{ flights : "uçurur"
     airports ||--o{ flights : "kalkış / varış"
     flights ||--o{ flight_seats : "koltukları"
     users ||--o{ bookings : "satın alır"
@@ -126,12 +135,23 @@ erDiagram
 | `country` | VARCHAR(100) | Varsayılan `Türkiye` |
 | `latitude` / `longitude` | DECIMAL(9,6) | 🗺️ Harita için enlem / boylam |
 
+### `airlines` · Havayolları
+
+| Kolon | Tip | Açıklama |
+| :--- | :--- | :--- |
+| `id` | SERIAL | Birincil anahtar |
+| `iata_code` | VARCHAR(2) | `TK`, `PC`, `VF`. Benzersiz |
+| `name` | VARCHAR(100) | Türk Hava Yolları |
+| `checked_baggage_kg` | INT | Uçak altı bagaj hakkı (kg) |
+| `cabin_baggage_kg` | INT | Kabin bagajı hakkı (kg) |
+
 ### `flights` · Uçuşlar
 
 | Kolon | Tip | Açıklama |
 | :--- | :--- | :--- |
 | `id` | SERIAL | Birincil anahtar |
-| `flight_number` | VARCHAR(15) | `TK-2101` |
+| `flight_number` | VARCHAR(15) | `TK-2101`. Aynı numara her gün aynı saatte tekrar eder; numara + kalkış zamanı benzersizdir |
+| `airline_id` | INT → `airlines` | Uçuşu yapan havayolu |
 | `departure_airport_id` | INT → `airports` | Kalkış |
 | `arrival_airport_id` | INT → `airports` | Varış |
 | `departure_time` / `arrival_time` | TIMESTAMP | Kalkış / varış zamanı (havalimanı yerel saati) |
@@ -182,7 +202,7 @@ erDiagram
 
 ### `v_flight_search` · Arama view'ı
 
-Uçuşu, iki havalimanının kod, şehir ve koordinatını ve **boş koltuk sayısını** tek satırda verir. Kolonlar: `flight_id`, `flight_number`, `departure_time`, `arrival_time`, `base_price`, `status`, `departure_code`, `departure_city`, `departure_airport`, `departure_lat`, `departure_lng`, `arrival_code`, `arrival_city`, `arrival_airport`, `arrival_lat`, `arrival_lng`, `available_seats`.
+Uçuşu, havayolunu, iki havalimanının kod, şehir ve koordinatını, uçuş süresini ve **boş koltuk sayısını** tek satırda verir. Kolonlar: `flight_id`, `flight_number`, `departure_time`, `arrival_time`, `duration_minutes`, `base_price`, `status`, `airline_code`, `airline_name`, `checked_baggage_kg`, `cabin_baggage_kg`, `departure_code`, `departure_city`, `departure_airport`, `departure_lat`, `departure_lng`, `arrival_code`, `arrival_city`, `arrival_airport`, `arrival_lat`, `arrival_lng`, `available_seats`.
 
 ---
 
@@ -345,3 +365,5 @@ ORDER BY v.departure_time;
 | :--- | :--- |
 | 22.10.2026 | İlk sürüm: `airports`, `flights`, `flight_seats`, `users`, `bookings`, `v_flight_search` |
 | 08.12.2026 | `seed.sql`: uçuş tarihleri sabit değil, çalıştırıldığı günden 7–9 gün sonrasına kurulur |
+| 08.12.2026 | `airlines` tablosu ve `flights.airline_id`; view'a havayolu, bagaj ve `duration_minutes` eklendi. `seed.sql`: 20 havalimanı, 3 havayolu, haftalık tarifenin 30 güne uygulanması (~1.850 uçuş). Id'si 1–10 olan sabit örnek uçuşlar korundu |
+| 08.12.2026 | Süresi dolmuş kilitleri temizleyen görev için kısmi indeks: `idx_flight_seats_locked` (yalnızca `LOCKED` koltuklar) |

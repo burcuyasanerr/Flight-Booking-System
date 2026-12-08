@@ -21,7 +21,7 @@ PNR_PATTERN = "^[A-Za-z0-9]{6}$"
 
 BOOKING_SELECT = """
 SELECT b.pnr_code, b.booking_status, b.passenger_first_name, b.passenger_last_name,
-       v.flight_id, v.flight_number, v.status AS flight_status,
+       v.flight_id, v.flight_number, v.status AS flight_status, v.airline_code, v.airline_name,
        v.departure_code, v.departure_city, v.departure_time,
        v.arrival_code, v.arrival_city, v.arrival_time,
        s.seat_number, s.seat_class, b.total_price, b.created_at
