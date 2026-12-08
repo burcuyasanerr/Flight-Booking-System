@@ -229,7 +229,7 @@ def cancel_booking(pnr: str = PNR_PARAM, user: User = Depends(get_current_user))
             booking_id, _, booking_status, seat_id, flight_status, is_upcoming = row
             if booking_status == "CANCELLED":
                 raise api_error(409, "ALREADY_CANCELLED", "Bu bilet zaten iptal edilmiş.")
-            if not is_upcoming and flight_status != "CANCELLED":
+            if flight_status == "COMPLETED" or (not is_upcoming and flight_status != "CANCELLED"):
                 raise api_error(409, "FLIGHT_DEPARTED", "Kalkış saati geçmiş uçuşların biletleri iptal edilemez.")
 
             cursor.execute("UPDATE bookings SET booking_status = 'CANCELLED' WHERE id = %s;", (booking_id,))

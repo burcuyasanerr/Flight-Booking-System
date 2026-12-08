@@ -219,3 +219,40 @@ def test_departed_flight_cannot_be_cancelled(client, ahmet):
     response = client.patch("/api/bookings/pnr/TK19AB/cancel", headers=ahmet)
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "FLIGHT_DEPARTED"
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_completed_flight_cannot_be_cancelled(client, ahmet):
+    with db_manager.get_cursor() as cursor:
+        cursor.execute("UPDATE flights SET status = 'COMPLETED' WHERE id = 1;")  # kalkış saati hâlâ ileride
+    response = client.patch("/api/bookings/pnr/TK19AB/cancel", headers=ahmet)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "FLIGHT_DEPARTED"
+
+
+def test_unexpected_errors_use_common_format(client, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.main import app
+    from backend.routers import bookings
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("beklenmeyen")
+
+    monkeypatch.setattr(bookings, "_find_booking", boom)
+    # "with" kullanılmaz: uygulamanın kapanış adımı ortak bağlantı havuzunu kapatırdı
+    safe_client = TestClient(app, raise_server_exceptions=False)
+    response = safe_client.get("/api/bookings/pnr/TK19AB", params={"last_name": "Yılmaz"})
+    assert response.status_code == 500
+    assert response.json() == {
+        "detail": {"code": "INTERNAL_ERROR", "message": "Beklenmeyen bir hata oluştu, lütfen tekrar deneyiniz."}
+    }
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_database_rejects_invalid_passenger_email(client):
+    import psycopg2
+
+    with pytest.raises(psycopg2.errors.CheckViolation):
+        with db_manager.get_cursor() as cursor:
+            cursor.execute("UPDATE bookings SET passenger_email = 'olmaz' WHERE pnr_code = 'TK19AB';")
