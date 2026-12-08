@@ -1,10 +1,11 @@
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Path, Query
+from fastapi import APIRouter, Depends, Path, Query
 
+from backend.auth import anonymous_session, get_optional_user, user_lock_session
 from backend.errors import api_error
-from backend.schemas import ErrorResponse, Flight, Seat
+from backend.schemas import ErrorResponse, Flight, Seat, User
 from backend.services import db_manager, lock_manager
 
 router = APIRouter(tags=["Uçuşlar"])
@@ -87,11 +88,22 @@ def get_flight(flight_id: int = Path(gt=0)):
     summary="Koltuk haritası",
     responses={404: {"model": ErrorResponse}},
 )
-def get_flight_seats(flight_id: int = Path(gt=0)):
+def get_flight_seats(
+    flight_id: int = Path(gt=0),
+    session_id: Optional[str] = Query(
+        None, max_length=100, description="Giriş öncesi koltuk tutan oturum (locked_by_me için)"
+    ),
+    user: Optional[User] = Depends(get_optional_user),
+):
     """
     Koltukların güncel durumunu döner. Süresi dolmuş kilitler `AVAILABLE` olarak
-    gösterilir. Kilidi kimin tuttuğu (session) dışarıya verilmez.
+    gösterilir. Kilidi kimin tuttuğu (session) dışarıya verilmez; yalnızca koltuğu
+    isteği yapan kullanıcı/oturum tuttuysa `locked_by_me: true` ve `locked_until` döner.
+    Böylece sayfa yenilendiğinde seçili koltuk ve geri sayım kaybolmaz.
     """
+    my_owners = {anonymous_session(session_id)} | ({user_lock_session(user)} if user else set())
+    my_owners.discard(None)
+
     seats = lock_manager.get_flight_seats(flight_id)
     if not seats:
         # Her uçuşun koltuğu olduğundan boş liste ancak uçuş yoksa gelir;
@@ -100,14 +112,19 @@ def get_flight_seats(flight_id: int = Path(gt=0)):
             if not _flight_exists(cursor, flight_id):
                 raise api_error(404, "FLIGHT_NOT_FOUND", "Uçuş bulunamadı.")
 
-    return [
-        Seat(
-            id=s.id,
-            seat_number=s.seat_number,
-            seat_class=s.seat_class.value,
-            price_multiplier=float(s.price_multiplier),
-            status=s.effective_status.value,
-            version=s.version,
+    result = []
+    for s in seats:
+        mine = s.effective_status.value == "LOCKED" and s.locked_by_session in my_owners
+        result.append(
+            Seat(
+                id=s.id,
+                seat_number=s.seat_number,
+                seat_class=s.seat_class.value,
+                price_multiplier=float(s.price_multiplier),
+                status=s.effective_status.value,
+                version=s.version,
+                locked_by_me=mine,
+                locked_until=s.locked_until if mine else None,
+            )
         )
-        for s in seats
-    ]
+    return result
