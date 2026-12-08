@@ -51,6 +51,9 @@ class Settings:
     jwt_secret: str = os.getenv("JWT_SECRET", "").strip() or DEV_JWT_SECRET
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", "120"))
+    # PNR sorgusu: aynı istemciden bu süre içinde bu kadar hatalı denemeden sonra geçici engel
+    pnr_max_failed_attempts: int = int(os.getenv("PNR_MAX_FAILED_ATTEMPTS", "5"))
+    pnr_attempt_window_minutes: int = int(os.getenv("PNR_ATTEMPT_WINDOW_MINUTES", "15"))
 
 
 settings = Settings()

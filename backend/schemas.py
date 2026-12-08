@@ -148,6 +148,9 @@ class Booking(BaseModel):
     seat_class: SeatClass
     total_price: float
     created_at: datetime
+    pdf_url: str = Field(
+        description="Bilet PDF'inin indirme adresi (soyad dahil), örn. /api/bookings/pnr/TK19AB/pdf?last_name=Y%C4%B1lmaz",
+    )
 
 
 class BookingCreate(BaseModel):

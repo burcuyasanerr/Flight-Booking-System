@@ -63,7 +63,7 @@ düğmesine `access_token` değerini yapıştır.
 | `DELETE` | `/api/seats/{id}/lock?session_id=...` | Koltuğu bırak (giriş yapıldıysa `session_id` gerekmez) |
 | `POST` | `/api/bookings` 🔒 | Kilitli koltuğu satın al, PNR üret |
 | `GET` | `/api/bookings/my` 🔒 | Biletlerim (iptal edilenler dahil, en yenisi önce) |
-| `GET` | `/api/bookings/pnr/{pnr}?last_name=...` | PNR + soyad ile bilet sorgula (soyad zorunlu) |
+| `GET` | `/api/bookings/pnr/{pnr}?last_name=...` | PNR + soyad ile bilet sorgula (soyad zorunlu, hatalı deneme sınırlı) |
 | `GET` | `/api/bookings/pnr/{pnr}/pdf?last_name=...` | Bilet PDF'ini indir (soyad zorunlu) |
 | `PATCH` | `/api/bookings/pnr/{pnr}/cancel` 🔒 | Bileti iptal et, koltuğu tekrar satışa aç |
 
@@ -108,6 +108,15 @@ Başka birinin oturumuyla tutulan koltuk devralınamaz.
    Koltuk giriş yapmadan önce (anonim `session_id` ile) tutulduysa gövdeye o
    `session_id` de eklenir. Fiyat (`base_price × price_multiplier`) ve PNR sunucuda
    tek bir transaction içinde hesaplanır; cevap PNR sorgusuyla aynı biçimdedir (201).
+3. Cevaptaki `pdf_url` (örn. `/api/bookings/pnr/K7M2QX/pdf?last_name=I%C5%9F%C4%B1k`) ile bilet
+   hemen indirilir. Bu alan PNR sorgusu ve biletlerim cevaplarında da vardır.
+
+**PNR sorgusunda hatalı deneme sınırı:** Aynı istemci (IP adresi) 15 dakika içinde 5 kez
+yanlış PNR/soyad denerse (`404`), sorgu ve PDF indirme geçici olarak `429 TOO_MANY_ATTEMPTS`
+döner; `Retry-After` başlığı kaç saniye beklenmesi gerektiğini söyler. Doğru sorgular ve
+biçimi hatalı istekler (`422`) sayılmaz. Sınırlar `.env`'deki `PNR_MAX_FAILED_ATTEMPTS` ve
+`PNR_ATTEMPT_WINDOW_MINUTES` ile değiştirilebilir. Sayaçlar sunucunun belleğinde tutulur,
+sunucu yeniden başlatılınca sıfırlanır.
 
 **Bilet iptali:** Yalnızca bileti alan kullanıcı ya da `ADMIN` iptal edebilir; başkasının
 bileti `404` döner. Kalkışı geçmiş uçuşlar iptal edilemez (`FLIGHT_DEPARTED`), havayolunun
@@ -126,6 +135,7 @@ iptal ettiği uçuşların biletleri her zaman iptal edilebilir. İptal edilen k
 | 404 | Uçuş, koltuk veya bilet bulunamadı |
 | 409 | Koltuk dolu / başkası tutuyor / sürüm değişmiş / uçuş iptal veya geçmiş / kilit sınırı / koltuk kilitli değil (`SEAT_NOT_LOCKED`) / e-posta kayıtlı (`EMAIL_ALREADY_EXISTS`) / bilet zaten iptal (`ALREADY_CANCELLED`) / uçuş kalktı (`FLIGHT_DEPARTED`) |
 | 422 | Geçersiz parametre (örn. `from=ISTX`, aynı kalkış-varış, hatalı tarih, eksik `last_name`, `session_id` yok) |
+| 429 | PNR sorgusunda çok fazla hatalı deneme (`TOO_MANY_ATTEMPTS`) |
 | 500 | Beklenmeyen hata (`INTERNAL_ERROR`, `DATABASE_ERROR`); ayrıntı yalnızca sunucu loguna yazılır |
 | 503 | Veritabanına bağlanılamıyor veya sunucu yoğun |
 

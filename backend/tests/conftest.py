@@ -25,7 +25,7 @@ import psycopg2  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backend.main import app  # noqa: E402
-from backend.services import db_manager  # noqa: E402
+from backend.services import db_manager, pnr_attempt_limiter  # noqa: E402
 
 DATABASE_DIR = Path(__file__).resolve().parents[2] / "database"
 
@@ -108,3 +108,11 @@ def ahmet(client):
 @pytest.fixture
 def admin(client):
     return login_headers(client, ADMIN)
+
+
+@pytest.fixture(autouse=True)
+def reset_pnr_attempts():
+    """Hatalı PNR denemesi sayacı testler arasında taşınmasın."""
+    pnr_attempt_limiter.reset()
+    yield
+    pnr_attempt_limiter.reset()
