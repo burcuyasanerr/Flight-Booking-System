@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
 import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, Star, Globe, Award, Users, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut } from 'lucide-react';
-import { getAirports, getBookingByPnr, getErrorMessage, getTicketPdfUrl, searchFlights } from './api';
+import { getAirports, getBookingByPnr, getErrorMessage, getRoutes, getTicketPdfUrl, searchFlights } from './api';
 import SeatSelection from './SeatSelection';
 
 const STATUS_LABELS = {
@@ -11,14 +11,26 @@ const STATUS_LABELS = {
   COMPLETED: { text: 'Tamamlandı', bg: '#f1f5f9', color: '#475569' }
 };
 
+const getLocalDateString = (daysOffset = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export default function App() {
+  const todayStr = getLocalDateString(0);
+  const tomorrowStr = getLocalDateString(1);
+
   const [activeTab, setActiveTab] = useState('search');
   const [tripType, setTripType] = useState('oneWay');
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
-  const [departureDate, setDepartureDate] = useState('2026-11-15');
+  const [departureDate, setDepartureDate] = useState(tomorrowStr);
   const [airports, setAirports] = useState([]);
-  const [allFlights, setAllFlights] = useState([]);
+  const [routes, setRoutes] = useState([]);
   const [loadError, setLoadError] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
@@ -40,14 +52,14 @@ export default function App() {
   const [pnrError, setPnrError] = useState('');
   const [isPnrLoading, setIsPnrLoading] = useState(false);
 
-  // Havalimanları (arama kutuları ve harita) ve tüm uçuşlar (haritadaki rotalar) backend'den yüklenir
+  // Havalimanları ve harita rotaları backend'den yüklenir (/api/airports ve /api/routes)
   useEffect(() => {
-    Promise.all([getAirports(), searchFlights()])
-      .then(([airportList, flightList]) => {
+    Promise.all([getAirports(), getRoutes()])
+      .then(([airportList, routeList]) => {
         setAirports(airportList);
-        setAllFlights(flightList);
+        setRoutes(routeList);
       })
-      .catch((error) => setLoadError(getErrorMessage(error, 'Havalimanı ve uçuş bilgileri yüklenemedi.')));
+      .catch((error) => setLoadError(getErrorMessage(error, 'Havalimanı ve rota bilgileri yüklenemedi.')));
   }, []);
 
   // Auth / Modal State
@@ -59,6 +71,11 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [user, setUser] = useState(null);
 
+  const handleSwapLocations = () => {
+    setOrigin(destination);
+    setDestination(origin);
+  };
+
   const handleSearch = async (e) => {
     e.preventDefault();
     setSelectedFlight(null);
@@ -66,13 +83,20 @@ export default function App() {
     setBookingSummary(null);
     setErrorMessage('');
     setSearchError('');
-    if (origin && destination && origin === destination) {
-      setSearchError('Kalkış ve varış havalimanı aynı olamaz.');
+
+    if (!departureDate) {
+      setSearchError('Lütfen bir gidiş tarihi seçiniz.');
       return;
     }
+
+    if (origin && destination && origin === destination) {
+      setSearchError('Kalkış ve varış noktası aynı olamaz.');
+      return;
+    }
+
     setIsSearching(true);
     try {
-      const flights = await searchFlights(origin || undefined, destination || undefined, departureDate || undefined);
+      const flights = await searchFlights(origin || undefined, destination || undefined, departureDate);
       setSearchResults(flights);
       setHasSearched(true);
     } catch (error) {
@@ -184,14 +208,24 @@ export default function App() {
     setAuthError('');
   };
 
-  const flightRoutes = (hasSearched && searchResults.length > 0 ? searchResults : allFlights).map(flight => ({
-    id: flight.flight_id,
-    number: flight.flight_number,
-    positions: [
-      [flight.departure_lat, flight.departure_lng],
-      [flight.arrival_lat, flight.arrival_lng]
-    ]
-  }));
+  // Harita rotalarını /api/routes verisinden hazırlama ve arama sonucuna göre filtreleme/vurgulama
+  const isRouteMatched = (route) => {
+    if (!hasSearched || (!origin && !destination)) return true;
+    const matchOrigin = !origin
+      ? true
+      : origin.startsWith('CITY:')
+        ? route.departure_city === origin.replace('CITY:', '')
+        : route.departure_code === origin;
+    const matchDestination = !destination
+      ? true
+      : destination.startsWith('CITY:')
+        ? route.arrival_city === destination.replace('CITY:', '')
+        : route.arrival_code === destination;
+    return matchOrigin && matchDestination;
+  };
+
+  const isFilteredMap = hasSearched && (Boolean(origin) || Boolean(destination));
+  const displayedRoutes = isFilteredMap ? routes.filter(isRouteMatched) : routes;
 
   return (
     <div style={{ backgroundColor: '#f8fafc', color: '#1e293b', minHeight: '100vh', width: '100%', margin: 0, padding: 0, fontFamily: 'Inter, system-ui, sans-serif' }}>
@@ -431,7 +465,7 @@ export default function App() {
           }}>
             <div style={{ maxWidth: '1240px', margin: '0 auto', textAlign: 'center' }}>
               <h1 style={{ fontSize: '44px', fontWeight: '800', margin: '0 0 16px 0', textShadow: '0 4px 20px rgba(0,0,0,0.5)', letterSpacing: '-0.5px' }}>Gökyüzünde Ayrıcalıklı Yolculuk</h1>
-              <p style={{ fontSize: '18px', color: '#e2e8f0', margin: '0 auto', maxWidth: '600px', textShadow: '0 2px 8px rgba(0,0,0,0.5)' }}>Dünyanın 120+ noktasına en güvenli ve en uygun fiyatlı seferleri keşfedin.</p>
+              <p style={{ fontSize: '18px', color: '#e2e8f0', margin: '0 auto', maxWidth: '600px', textShadow: '0 2px 8px rgba(0,0,0,0.5)' }}>Türkiye’nin 20 havalimanına en güvenli ve en uygun fiyatlı seferleri keşfedin.</p>
             </div>
           </div>
           <main style={{ maxWidth: '1240px', margin: '-100px auto 60px auto', padding: '0 24px', position: 'relative', zIndex: 10 }}>
@@ -443,7 +477,6 @@ export default function App() {
                     <div>
                       <h2 style={{ margin: 0, fontSize: '22px', fontWeight: '700' }}>Rezervasyon Onaylandı</h2>
                       <span style={{ fontSize: '13px', color: '#94a3b8' }}>Elektronik Biniş Kartınız Başarıyla Üretildi</span>
-                      {/* POST /api/bookings bağlanınca bu not kaldırılacak */}
                       <span style={{ fontSize: '12px', color: '#fbbf24', display: 'block', marginTop: '4px' }}>Önizleme: satın alma adımı henüz sunucuya kaydedilmiyor.</span>
                     </div>
                   </div>
@@ -558,7 +591,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  <form onSubmit={handleSearch} style={{ display: 'grid', gridTemplateColumns: tripType === 'roundTrip' ? 'repeat(5, 1fr)' : 'repeat(4, 1fr)', gap: '16px', alignItems: 'center' }}>
+                  <form onSubmit={handleSearch} style={{ display: 'grid', gridTemplateColumns: tripType === 'roundTrip' ? '1fr auto 1fr 1fr 1fr auto' : '1fr auto 1fr 1fr auto', gap: '12px', alignItems: 'center' }}>
                     {/* KALKIŞ */}
                     <div style={{ backgroundColor: '#f8fafc', padding: '12px 16px', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: '800', color: '#94a3b8', letterSpacing: '0.5px', marginBottom: '4px' }}>
@@ -566,11 +599,35 @@ export default function App() {
                       </label>
                       <select value={origin} onChange={(e) => setOrigin(e.target.value)} style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0 }}>
                         <option value="">Tüm Havalimanları</option>
+                        <option value="CITY:İstanbul">İstanbul (Tümü)</option>
+                        <option value="CITY:Muğla">Muğla (Tümü)</option>
                         {airports.map(a => (
                           <option key={a.id} value={a.iata_code}>{a.city} - {a.name} ({a.iata_code})</option>
                         ))}
                       </select>
                     </div>
+
+                    {/* YÖN DEĞİŞTİRME DÜĞMESİ */}
+                    <button
+                      type="button"
+                      onClick={handleSwapLocations}
+                      title="Kalkış ve Varış Noktalarını Değiştir"
+                      style={{
+                        backgroundColor: '#eff6ff',
+                        color: '#2563eb',
+                        border: '1px solid #bfdbfe',
+                        width: '40px',
+                        height: '40px',
+                        borderRadius: '50%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        flexShrink: 0
+                      }}
+                    >
+                      <ArrowRightLeft size={16} />
+                    </button>
 
                     {/* VARIŞ */}
                     <div style={{ backgroundColor: '#f8fafc', padding: '12px 16px', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
@@ -579,6 +636,8 @@ export default function App() {
                       </label>
                       <select value={destination} onChange={(e) => setDestination(e.target.value)} style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0 }}>
                         <option value="">Tüm Havalimanları</option>
+                        <option value="CITY:İstanbul">İstanbul (Tümü)</option>
+                        <option value="CITY:Muğla">Muğla (Tümü)</option>
                         {airports.map(a => (
                           <option key={a.id} value={a.iata_code}>{a.city} - {a.name} ({a.iata_code})</option>
                         ))}
@@ -590,7 +649,14 @@ export default function App() {
                       <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: '800', color: '#94a3b8', letterSpacing: '0.5px', marginBottom: '4px' }}>
                         <Calendar size={13} color="#6366f1" /> GİDİŞ TARİHİ
                       </label>
-                      <input type="date" value={departureDate} onChange={(e) => setDepartureDate(e.target.value)} style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }} />
+                      <input
+                        type="date"
+                        required
+                        min={todayStr}
+                        value={departureDate}
+                        onChange={(e) => setDepartureDate(e.target.value)}
+                        style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
+                      />
                     </div>
 
                     {/* DÖNÜŞ TARİHİ */}
@@ -599,7 +665,12 @@ export default function App() {
                         <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: '800', color: '#94a3b8', letterSpacing: '0.5px', marginBottom: '4px' }}>
                           <Calendar size={13} color="#ec4899" /> DÖNÜŞ TARİHİ
                         </label>
-                        <input type="date" defaultValue="2026-11-20" style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }} />
+                        <input
+                          type="date"
+                          min={departureDate || todayStr}
+                          defaultValue={getLocalDateString(3)}
+                          style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
+                        />
                       </div>
                     )}
 
@@ -608,7 +679,7 @@ export default function App() {
                       background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)', 
                       color: 'white', 
                       border: 'none', 
-                      padding: '16px', 
+                      padding: '0 24px', 
                       borderRadius: '16px', 
                       fontWeight: '700', 
                       fontSize: '15px', 
@@ -618,7 +689,8 @@ export default function App() {
                       alignItems: 'center', 
                       gap: '8px', 
                       boxShadow: '0 10px 20px -5px rgba(37,99,235,0.4)', 
-                      height: '56px' 
+                      height: '56px',
+                      whiteSpace: 'nowrap'
                     }}>
                       <Search size={18} /> Uçuş Bul
                     </button>
@@ -628,10 +700,10 @@ export default function App() {
                 {/* İSTATİSTİK BANDI */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '20px', marginBottom: '40px' }}>
                   {[
-                    { icon: Globe, value: '120+', label: 'Direkt Destinasyon' },
-                    { icon: Plane, value: '450+', label: 'Günlük Sefer Sayısı' },
-                    { icon: Users, value: '5 Milyon+', label: 'Mutlu Yolcu' },
-                    { icon: Award, value: '%99.8', label: 'Zamanında Kalkış Oranı' }
+                    { icon: Globe, value: '20', label: 'Yurt İçi Havalimanı' },
+                    { icon: Plane, value: '76', label: 'Aktif Uçuş Rotası' },
+                    { icon: Users, value: '3 Havayolu', label: 'THY, Pegasus ve AJet' },
+                    { icon: Award, value: 'Anlık', label: 'Canlı Koltuk Kilitleme' }
                   ].map((stat, idx) => {
                     const StatIcon = stat.icon;
                     return (
@@ -830,7 +902,7 @@ export default function App() {
                 <div style={{ marginTop: '50px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '24px' }}>
                     <Star size={22} color="#f59e0b" fill="#f59e0b" />
-                    <h3 style={{ margin: 0, fontSize: '20px', fontWeight: '700', color: '#0f172a' }}>Yolcu Deneyimleri ve Değerlendirmeler</h3>
+                    <h3 style={{ margin: 0, fontSize: '20px', fontWeight: '700', color: '#0f172a' }}>Yolcu Deneyimleri ve Değerlendirmeler (Örnek)</h3>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
                     {[
@@ -874,12 +946,25 @@ export default function App() {
                           </Popup>
                         </Marker>
                       ))}
-                      {flightRoutes.map(route => (
+                      {displayedRoutes.map((route, idx) => (
                         <Polyline 
-                          key={route.id} 
-                          positions={route.positions} 
-                          pathOptions={{ color: '#2563eb', weight: 3, dashArray: '6, 6' }} 
-                        />
+                          key={`${route.departure_code}-${route.arrival_code}-${idx}`} 
+                          positions={[
+                            [route.departure_lat, route.departure_lng],
+                            [route.arrival_lat, route.arrival_lng]
+                          ]} 
+                          pathOptions={{
+                            color: isFilteredMap ? '#dc2626' : '#2563eb',
+                            weight: isFilteredMap ? 4 : 2.5,
+                            dashArray: isFilteredMap ? undefined : '6, 6',
+                            opacity: isFilteredMap ? 0.95 : 0.7
+                          }} 
+                        >
+                          <Popup>
+                            <strong>{route.departure_city} ({route.departure_code}) → {route.arrival_city} ({route.arrival_code})</strong><br />
+                            {route.flight_count} uçuş{route.min_price != null ? ` · ${Number(route.min_price).toLocaleString('tr-TR')} TL'den başlayan` : ''}
+                          </Popup>
+                        </Polyline>
                       ))}
                     </MapContainer>
                   </div>
@@ -996,7 +1081,7 @@ export default function App() {
               <Plane size={20} color="#60a5fa" />
               <span style={{ fontWeight: '800', fontSize: '18px' }}>SkyWings</span>
             </div>
-            <p style={{ fontSize: '13px', lineHeight: '1.6' }}>Güvenli ve konforlu uçuş deneyimi sunan global havalimanı rezervasyon platformu.</p>
+            <p style={{ fontSize: '13px', lineHeight: '1.6' }}>Güvenli ve konforlu uçuş deneyimi sunan yurt içi havalimanı rezervasyon platformu.</p>
           </div>
           <div>
             <h4 style={{ color: 'white', fontSize: '15px', marginBottom: '16px' }}>Hızlı Bağlantılar</h4>

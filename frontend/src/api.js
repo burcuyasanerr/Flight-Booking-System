@@ -42,15 +42,72 @@ export const getAirports = async () => {
   }
 };
 
-// 2. Uçuşları Ara (Kalkış, Varış, Tarih)
+// 1b. Harita Rotalarını Getir (GET /api/routes)
+export const getRoutes = async () => {
+  try {
+    const response = await api.get('/routes');
+    return response.data;
+  } catch (error) {
+    console.error('Rotalar çekilemedi:', error);
+    throw error;
+  }
+};
+
+// 2. Uçuşları Ara (Havalimanı kodu veya Şehir adı + Tarih)
 export const searchFlights = async (origin, destination, date) => {
   try {
-    const response = await api.get('/flights', {
-      params: { from: origin, to: destination, date }
-    });
+    const params = {};
+    if (date) params.date = date;
+
+    if (origin) {
+      if (origin.startsWith('CITY:')) {
+        params.from_city = origin.replace('CITY:', '');
+      } else {
+        params.from = origin;
+      }
+    }
+
+    if (destination) {
+      if (destination.startsWith('CITY:')) {
+        params.to_city = destination.replace('CITY:', '');
+      } else {
+        params.to = destination;
+      }
+    }
+
+    const response = await api.get('/flights', { params });
     return response.data;
   } catch (error) {
     console.error('Uçuşlar aranırken hata oluştu:', error);
+    throw error;
+  }
+};
+
+// 2b. Günlük En Düşük Fiyatları Getir (GET /api/flights/daily-prices)
+export const getDailyPrices = async (origin, destination, start, days = 3) => {
+  try {
+    const params = { start, days };
+
+    if (origin) {
+      if (origin.startsWith('CITY:')) {
+        params.from_city = origin.replace('CITY:', '');
+      } else {
+        params.from = origin;
+      }
+    }
+
+    if (destination) {
+      if (destination.startsWith('CITY:')) {
+        params.to_city = destination.replace('CITY:', '');
+      } else {
+        params.to = destination;
+      }
+    }
+
+    const response = await api.get('/flights/daily-prices', { params });
+    return response.data;
+  } catch (error) {
+    console.error('Günlük fiyatlar çekilemedi:', error);
     throw error;
   }
 };
