@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
-import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, Star, Globe, Award, Users, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut, Clock, Briefcase, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, Globe, Award, Users, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut, Clock, ChevronLeft, ChevronRight, SlidersHorizontal, AlertCircle, Loader2, CreditCard } from 'lucide-react';
 import { getAirports, getBookingByPnr, getDailyPrices, getErrorMessage, getRoutes, getTicketPdfUrl, searchFlights } from './api';
 import SeatSelection from './SeatSelection';
+import { ReceiptCheckout } from './ReceiptCheckout';
 
 const STATUS_LABELS = {
   SCHEDULED: { text: 'Zamanında', bg: '#dcfce7', color: '#15803d' },
@@ -39,6 +40,25 @@ const formatStripDate = (dateStr) => {
   return d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', weekday: 'short' });
 };
 
+function LoadingSpinner({ text = 'Yükleniyor...' }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', color: '#2563eb', fontWeight: '700', fontSize: '14px', marginBottom: '24px' }}>
+      <Loader2 size={22} className="skywings-spin" />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+function ErrorBanner({ message }) {
+  if (!message) return null;
+  return (
+    <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: '12px', backgroundColor: '#fef2f2', color: '#b91c1c', padding: '16px 20px', borderRadius: '14px', marginBottom: '24px', fontSize: '14px', border: '1px solid #fecaca', fontWeight: '600' }}>
+      <AlertCircle size={20} style={{ flexShrink: 0 }} />
+      <span>{message}</span>
+    </div>
+  );
+}
+
 export default function App() {
   const todayStr = getLocalDateString(0);
   const tomorrowStr = getLocalDateString(1);
@@ -48,8 +68,10 @@ export default function App() {
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
   const [departureDate, setDepartureDate] = useState(tomorrowStr);
+  const [returnDate, setReturnDate] = useState(getLocalDateString(3));
   const [airports, setAirports] = useState([]);
   const [routes, setRoutes] = useState([]);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
@@ -68,11 +90,12 @@ export default function App() {
   const [airlineFilter, setAirlineFilter] = useState('ALL'); // 'ALL' | 'TK' | 'PC' | 'VF'
   const [airportFilter, setAirportFilter] = useState('ALL'); // 'ALL' | 'IST' | 'SAW'
   
-  // Yolcu Bilgileri
+  // Yolcu Bilgileri & Ödeme Adımı
   const [passengerName, setPassengerName] = useState('');
   const [docType, setDocType] = useState('TC');
   const [passengerIdentity, setPassengerIdentity] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [pendingOrder, setPendingOrder] = useState(null);
   const [bookingSummary, setBookingSummary] = useState(null);
 
   // PNR Sorgulama State
@@ -83,12 +106,14 @@ export default function App() {
 
   // Havalimanları ve harita rotaları backend'den yüklenir (/api/airports ve /api/routes)
   useEffect(() => {
+    setIsInitialLoading(true);
     Promise.all([getAirports(), getRoutes()])
       .then(([airportList, routeList]) => {
         setAirports(airportList);
         setRoutes(routeList);
       })
-      .catch((error) => setLoadError(getErrorMessage(error, 'Havalimanı ve rota bilgileri yüklenemedi.')));
+      .catch((error) => setLoadError(getErrorMessage(error, 'Havalimanı ve rota bilgileri yüklenemedi.')))
+      .finally(() => setIsInitialLoading(false));
   }, []);
 
   // Auth / Modal State
@@ -128,6 +153,7 @@ export default function App() {
   const executeSearch = async (targetDate = departureDate) => {
     setSelectedFlight(null);
     setChosenSeat(null);
+    setPendingOrder(null);
     setBookingSummary(null);
     setErrorMessage('');
     setSearchError('');
@@ -147,7 +173,6 @@ export default function App() {
       const flights = await searchFlights(origin || undefined, destination || undefined, targetDate);
       setSearchResults(flights);
       setHasSearched(true);
-      // Filtreleri sıfırla
       setTimeFilter('ALL');
       setAirlineFilter('ALL');
       setAirportFilter('ALL');
@@ -168,10 +193,11 @@ export default function App() {
   const handleStripDateSelect = (newDate) => {
     if (newDate < todayStr) return;
     setDepartureDate(newDate);
+    if (returnDate < newDate) setReturnDate(getLocalDateString(2, newDate));
     executeSearch(newDate);
   };
 
-  const handleBookingSubmit = (e) => {
+  const handleProceedToPayment = (e) => {
     e.preventDefault();
     setErrorMessage('');
     const nameTrimmed = passengerName.trim();
@@ -194,19 +220,35 @@ export default function App() {
         return;
       }
     }
-    setBookingSummary({
+
+    const isBusiness = String(chosenSeat.seat_class).toUpperCase() === 'BUSINESS';
+    const classDetail = isBusiness ? 'Business (1.5x)' : 'Economy (1.0x)';
+    const generatedPnr = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    setPendingOrder({
       passengerName: nameTrimmed,
       docType: docType === 'TC' ? 'T.C. Kimlik No' : 'Pasaport No',
       passengerIdentity,
       flightNumber: selectedFlight.flight_number,
       airlineName: selectedFlight.airline_name || 'SkyWings',
+      durationMinutes: selectedFlight.duration_minutes,
+      checkedBaggageKg: selectedFlight.checked_baggage_kg ?? 15,
+      cabinBaggageKg: selectedFlight.cabin_baggage_kg ?? 8,
       origin: `${selectedFlight.departure_city} (${selectedFlight.departure_code})`,
       destination: `${selectedFlight.arrival_city} (${selectedFlight.arrival_code})`,
       departureTime: selectedFlight.departure_time,
-      seat: `${chosenSeat.seat_number} (${chosenSeat.seat_class})`,
-      price: chosenSeat.calculatedPrice,
-      pnr: Math.random().toString(36).substring(2, 8).toUpperCase()
+      seat: `${chosenSeat.seat_number} · ${classDetail}`,
+      isBusiness,
+      basePrice: Number(selectedFlight.base_price),
+      price: Number(chosenSeat.calculatedPrice),
+      pnr: generatedPnr,
     });
+  };
+
+  const handleCompleteReceiptPayment = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    setBookingSummary((prev) => prev || pendingOrder);
+    setPendingOrder(null);
   };
 
   const handlePnrSearch = async (e) => {
@@ -277,7 +319,6 @@ export default function App() {
   // Tarayıcı içi sıralama ve filtreleme
   const filteredAndSortedResults = searchResults
     .filter((flight) => {
-      // Saat aralığı filtresi
       if (timeFilter !== 'ALL') {
         const hour = new Date(flight.departure_time).getHours();
         if (timeFilter === '00-06' && !(hour >= 0 && hour < 6)) return false;
@@ -285,12 +326,10 @@ export default function App() {
         if (timeFilter === '12-18' && !(hour >= 12 && hour < 18)) return false;
         if (timeFilter === '18-24' && !(hour >= 18 && hour < 24)) return false;
       }
-      // Havayolu filtresi
       if (airlineFilter !== 'ALL') {
         const code = (flight.airline_code || flight.flight_number?.slice(0, 2) || '').toUpperCase();
         if (code !== airlineFilter) return false;
       }
-      // Havalimanı filtresi (IST / SAW)
       if (airportFilter !== 'ALL') {
         if (flight.departure_code !== airportFilter && flight.arrival_code !== airportFilter) return false;
       }
@@ -303,7 +342,7 @@ export default function App() {
       return 0;
     });
 
-  // Harita rotalarını /api/routes verisinden hazırlama ve arama sonucuna göre filtreleme/vurgulama
+  // Harita rotalarını /api/routes verisinden hazırlama
   const isRouteMatched = (route) => {
     if (!hasSearched || (!origin && !destination)) return true;
     const matchOrigin = !origin
@@ -333,7 +372,11 @@ export default function App() {
 
   return (
     <div style={{ backgroundColor: '#f8fafc', color: '#1e293b', minHeight: '100vh', width: '100%', margin: 0, padding: 0, fontFamily: 'Inter, system-ui, sans-serif' }}>
-      
+      <style>{`
+        @keyframes skywingsSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .skywings-spin { animation: skywingsSpin 1s linear infinite; }
+      `}</style>
+
       {/* HEADER */}
       <header style={{ backgroundColor: '#0f172a', color: 'white', padding: '0 40px', height: '76px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.1)', position: 'sticky', top: 0, zIndex: 1000 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer' }} onClick={() => setActiveTab('search')}>
@@ -495,11 +538,7 @@ export default function App() {
                 {authTab === 'login' ? 'Uçuşlarınızı yönetmek için e-postanızla giriş yapın.' : 'Ayrıcalıklı uçuş fırsatlarından yararlanmak için kaydolun.'}
               </p>
             </div>
-            {authError && (
-              <div style={{ backgroundColor: '#fef2f2', color: '#b91c1c', padding: '12px', borderRadius: '12px', marginBottom: '16px', fontSize: '13px', border: '1px solid #fecaca', fontWeight: '600', textAlign: 'center' }}>
-                {authError}
-              </div>
-            )}
+            <ErrorBanner message={authError} />
             <form onSubmit={handleAuthSubmit} style={{ display: 'grid', gap: '16px' }}>
               {authTab === 'register' && (
                 <div>
@@ -572,10 +611,99 @@ export default function App() {
               <p style={{ fontSize: '18px', color: '#e2e8f0', margin: '0 auto', maxWidth: '600px', textShadow: '0 2px 8px rgba(0,0,0,0.5)' }}>Türkiye’nin 20 havalimanına en güvenli ve en uygun fiyatlı seferleri keşfedin.</p>
             </div>
           </div>
+
           <main style={{ maxWidth: '1240px', margin: '-100px auto 60px auto', padding: '0 24px', position: 'relative', zIndex: 10 }}>
-            {bookingSummary ? (
-              <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.08)', overflow: 'hidden', border: '1px solid #e2e8f0', maxWidth: '800px', margin: '0 auto' }}>
-                <div style={{ backgroundColor: '#0f172a', color: 'white', padding: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            {/* TERMAL MAKBUZ ÖDEME ADIMI */}
+            {pendingOrder ? (
+              <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.08)', padding: '36px', border: '1px solid #e2e8f0', maxWidth: '860px', margin: '0 auto' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '28px', flexWrap: 'wrap', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ backgroundColor: '#eff6ff', padding: '10px', borderRadius: '12px' }}>
+                      <CreditCard size={24} color="#2563eb" />
+                    </div>
+                    <div>
+                      <h2 style={{ margin: 0, fontSize: '22px', fontWeight: '800', color: '#0f172a' }}>Ödeme ve Bilet Onayı</h2>
+                      <span style={{ fontSize: '13px', color: '#64748b' }}>Uçuş özetinizi kontrol edip ödemeyi tamamlayın</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingOrder(null)}
+                    style={{ backgroundColor: '#f1f5f9', color: '#475569', border: 'none', padding: '10px 16px', borderRadius: '10px', fontSize: '13px', fontWeight: '700', cursor: 'pointer' }}
+                  >
+                    ← Yolcu Bilgilerine Dön
+                  </button>
+                </div>
+
+                {/* Uçuş ve Yolcu Özeti */}
+                <div style={{ backgroundColor: '#f8fafc', borderRadius: '18px', padding: '24px', border: '1px solid #e2e8f0', marginBottom: '32px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', paddingBottom: '18px', borderBottom: '1px solid #e2e8f0' }}>
+                    <div>
+                      <span style={{ fontSize: '12px', fontWeight: '800', color: '#2563eb', display: 'block', marginBottom: '4px' }}>
+                        {pendingOrder.airlineName} · {pendingOrder.flightNumber}
+                      </span>
+                      <div style={{ fontSize: '20px', fontWeight: '800', color: '#0f172a' }}>
+                        {pendingOrder.origin} ➔ {pendingOrder.destination}
+                      </div>
+                      <div style={{ fontSize: '13px', color: '#64748b', marginTop: '4px' }}>
+                        {new Date(pendingOrder.departureTime).toLocaleString('tr-TR')}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                      <span style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '8px 14px', borderRadius: '10px', fontSize: '13px', fontWeight: '700', color: '#334155' }}>
+                        ⏱ {formatDuration(pendingOrder.durationMinutes)}
+                      </span>
+                      <span style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '8px 14px', borderRadius: '10px', fontSize: '13px', fontWeight: '700', color: '#334155' }}>
+                        🧳 {pendingOrder.checkedBaggageKg} kg + {pendingOrder.cabinBaggageKg} kg kabin
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px', paddingTop: '18px' }}>
+                    <div>
+                      <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '700', display: 'block' }}>YOLCU</span>
+                      <strong style={{ fontSize: '15px', color: '#0f172a' }}>{pendingOrder.passengerName}</strong>
+                    </div>
+                    <div>
+                      <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '700', display: 'block' }}>KOLTUK & SINIF</span>
+                      <strong style={{ fontSize: '15px', color: pendingOrder.isBusiness ? '#d97706' : '#10b981' }}>
+                        {pendingOrder.seat}
+                      </strong>
+                    </div>
+                    <div>
+                      <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '700', display: 'block' }}>ÜCRET HESAPLAMASI</span>
+                      <strong style={{ fontSize: '15px', color: '#0f172a' }}>
+                        {pendingOrder.isBusiness
+                          ? `${pendingOrder.basePrice} TL × 1,5 (Business) = ${pendingOrder.price} TL`
+                          : `${pendingOrder.price} TL (Economy)`}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Termal Makbuz Yazıcısı Bileşeni */}
+                <ReceiptCheckout
+                  storeName="SKYWINGS"
+                  orderNumber={pendingOrder.pnr}
+                  currency="TRY"
+                  locale="tr-TR"
+                  items={[
+                    {
+                      id: pendingOrder.flightNumber,
+                      name: `${pendingOrder.airlineName} (${pendingOrder.flightNumber})`,
+                      description: `${pendingOrder.origin} -> ${pendingOrder.destination} · Koltuk ${pendingOrder.seat}`,
+                      quantity: 1,
+                      price: Math.round(pendingOrder.price * 100),
+                    },
+                  ]}
+                  onPay={handleCompleteReceiptPayment}
+                  successMessage="Ödeme onaylandı! Bilet özetinize yönlendiriliyorsunuz..."
+                />
+              </div>
+            ) : bookingSummary ? (
+              /* ONAYLANMIŞ REZERVASYON ÖZETİ */
+              <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.08)', overflow: 'hidden', border: '1px solid #e2e8f0', maxWidth: '820px', margin: '0 auto' }}>
+                <div style={{ backgroundColor: '#0f172a', color: 'white', padding: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                     <CheckCircle2 size={32} color="#10b981" />
                     <div>
@@ -590,25 +718,27 @@ export default function App() {
                   </div>
                 </div>
                 <div style={{ padding: '36px', backgroundColor: '#ffffff' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '24px', paddingBottom: '28px', borderBottom: '1px solid #f1f5f9' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '20px', paddingBottom: '28px', borderBottom: '1px solid #f1f5f9' }}>
                     <div>
                       <span style={{ fontSize: '11px', color: '#64748b', display: 'block', fontWeight: '600' }}>YOLCU</span>
                       <strong style={{ fontSize: '16px', color: '#1e293b' }}>{bookingSummary.passengerName}</strong>
                     </div>
                     <div>
-                      <span style={{ fontSize: '11px', color: '#64748b', display: 'block', fontWeight: '600' }}>KİMLİK NO</span>
-                      <strong style={{ fontSize: '16px', color: '#1e293b' }}>{bookingSummary.passengerIdentity}</strong>
+                      <span style={{ fontSize: '11px', color: '#64748b', display: 'block', fontWeight: '600' }}>HAVAYOLU / SEFER</span>
+                      <strong style={{ fontSize: '16px', color: '#2563eb' }}>{bookingSummary.airlineName} · {bookingSummary.flightNumber}</strong>
                     </div>
                     <div>
-                      <span style={{ fontSize: '11px', color: '#64748b', display: 'block', fontWeight: '600' }}>UÇUŞ KODU</span>
-                      <strong style={{ fontSize: '16px', color: '#2563eb' }}>{bookingSummary.flightNumber}</strong>
-                    </div>
-                    <div>
-                      <span style={{ fontSize: '11px', color: '#64748b', display: 'block', fontWeight: '600' }}>KOLTUK</span>
+                      <span style={{ fontSize: '11px', color: '#64748b', display: 'block', fontWeight: '600' }}>KOLTUK & SINIF</span>
                       <strong style={{ fontSize: '16px', color: '#10b981' }}>{bookingSummary.seat}</strong>
                     </div>
+                    <div>
+                      <span style={{ fontSize: '11px', color: '#64748b', display: 'block', fontWeight: '600' }}>SÜRE & BAGAJ</span>
+                      <strong style={{ fontSize: '15px', color: '#1e293b' }}>
+                        {formatDuration(bookingSummary.durationMinutes)} · 🧳 {bookingSummary.checkedBaggageKg} kg
+                      </strong>
+                    </div>
                   </div>
-                  <div style={{ padding: '28px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ padding: '28px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
                     <div>
                       <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>Parkur</span>
                       <span style={{ fontSize: '20px', fontWeight: '700', color: '#1e293b', display: 'block' }}>{bookingSummary.origin} ➔ {bookingSummary.destination}</span>
@@ -618,10 +748,12 @@ export default function App() {
                       <span style={{ fontSize: '16px', fontWeight: '600', color: '#1e293b', display: 'block' }}>{new Date(bookingSummary.departureTime).toLocaleString('tr-TR')}</span>
                     </div>
                   </div>
-                  <div style={{ backgroundColor: '#f8fafc', padding: '24px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid #e2e8f0' }}>
+                  <div style={{ backgroundColor: '#f8fafc', padding: '24px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid #e2e8f0', flexWrap: 'wrap', gap: '16px' }}>
                     <div>
-                      <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>Ödenen Toplam Tutar</span>
-                      <div style={{ fontSize: '26px', fontWeight: '800', color: '#1e293b' }}>{bookingSummary.price} <span style={{ fontSize: '15px', fontWeight: '500' }}>TL</span></div>
+                      <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>
+                        Ödenen Toplam Tutar {bookingSummary.isBusiness ? '(Business 1,5x)' : '(Economy 1,0x)'}
+                      </span>
+                      <div style={{ fontSize: '26px', fontWeight: '800', color: '#1e293b' }}>{bookingSummary.price.toLocaleString('tr-TR')} <span style={{ fontSize: '15px', fontWeight: '500' }}>TL</span></div>
                     </div>
                     <button 
                       onClick={() => {
@@ -758,7 +890,11 @@ export default function App() {
                         required
                         min={todayStr}
                         value={departureDate}
-                        onChange={(e) => setDepartureDate(e.target.value)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDepartureDate(val);
+                          if (returnDate < val) setReturnDate(getLocalDateString(2, val));
+                        }}
                         style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
                       />
                     </div>
@@ -772,7 +908,8 @@ export default function App() {
                         <input
                           type="date"
                           min={departureDate || todayStr}
-                          defaultValue={getLocalDateString(3)}
+                          value={returnDate}
+                          onChange={(e) => setReturnDate(e.target.value)}
                           style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
                         />
                       </div>
@@ -801,7 +938,7 @@ export default function App() {
                   </form>
                 </div>
 
-                {/* İSTATİSTİK BANDI */}
+                {/* PROJE VERİLERİNE DAYALI BİLGİ BANDI */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '20px', marginBottom: '40px' }}>
                   {[
                     { icon: Globe, value: '20', label: 'Yurt İçi Havalimanı' },
@@ -824,14 +961,9 @@ export default function App() {
                   })}
                 </div>
 
-                {(loadError || searchError) && (
-                  <div style={{ backgroundColor: '#fef2f2', color: '#b91c1c', padding: '16px', borderRadius: '12px', marginBottom: '24px', fontSize: '14px', border: '1px solid #fecaca', fontWeight: '600' }}>
-                    {searchError || loadError}
-                  </div>
-                )}
-                {isSearching && (
-                  <p style={{ color: '#64748b', fontWeight: '600', marginBottom: '24px' }}>Uçuşlar aranıyor...</p>
-                )}
+                <ErrorBanner message={searchError || loadError} />
+                {isInitialLoading && <LoadingSpinner text="Havalimanları ve uçuş ağı yükleniyor..." />}
+                {isSearching && <LoadingSpinner text="Uygun seferler aranıyor..." />}
 
                 {/* UÇUŞ SONUÇLARI */}
                 {hasSearched && !isSearching && (
@@ -873,7 +1005,6 @@ export default function App() {
                     {/* TARİH FİYAT ŞERİDİ (◀ Önceki gün · Seçili gün · Sonraki gün ▶) */}
                     {origin && destination && (
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '20px' }}>
-                        {/* Önceki Gün */}
                         <button
                           type="button"
                           disabled={prevDayStr < todayStr || isDailyLoading}
@@ -903,7 +1034,6 @@ export default function App() {
                           </span>
                         </button>
 
-                        {/* Seçili Gün */}
                         <div
                           style={{
                             backgroundColor: '#eff6ff',
@@ -924,7 +1054,6 @@ export default function App() {
                           </span>
                         </div>
 
-                        {/* Sonraki Gün */}
                         <button
                           type="button"
                           disabled={isDailyLoading}
@@ -962,7 +1091,6 @@ export default function App() {
                           <SlidersHorizontal size={14} color="#2563eb" /> Filtreler:
                         </div>
 
-                        {/* Saat Aralığı */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                           <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>Saat:</span>
                           {[
@@ -992,7 +1120,6 @@ export default function App() {
                           ))}
                         </div>
 
-                        {/* Havayolu */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                           <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>Havayolu:</span>
                           {[
@@ -1021,7 +1148,6 @@ export default function App() {
                           ))}
                         </div>
 
-                        {/* Havalimanı (IST / SAW) */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                           <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>İstanbul Havalimanı:</span>
                           {[
@@ -1083,7 +1209,6 @@ export default function App() {
                                 opacity: isDisabled ? 0.75 : 1
                               }}
                             >
-                              {/* Sol: Havayolu + Uçuş Kodu + Durum */}
                               <div style={{ minWidth: '190px' }}>
                                 <div style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a', marginBottom: '6px' }}>
                                   {flight.airline_name || 'SkyWings'}
@@ -1098,7 +1223,6 @@ export default function App() {
                                 </div>
                               </div>
 
-                              {/* Orta: Kalkış – Süre – Varış */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flex: 1, justifyContent: 'center', minWidth: '260px' }}>
                                 <div style={{ textAlign: 'center' }}>
                                   <div style={{ fontSize: '22px', fontWeight: '800', color: '#0f172a' }}>{formatTimeOnly(flight.departure_time)}</div>
@@ -1123,7 +1247,6 @@ export default function App() {
                                 </div>
                               </div>
 
-                              {/* Sağ: Bagaj + Koltuk Uyarısı + Fiyat + Buton */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
                                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
                                   <span style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', padding: '5px 10px', borderRadius: '8px', fontSize: '12px', fontWeight: '700', color: '#334155', display: 'flex', alignItems: 'center', gap: '5px' }}>
@@ -1195,12 +1318,8 @@ export default function App() {
                           <User size={22} color="#2563eb" />
                           <h3 style={{ margin: 0, fontSize: '20px', fontWeight: '700', color: '#0f172a' }}>Yolcu Detayları</h3>
                         </div>
-                        {errorMessage && (
-                          <div style={{ backgroundColor: '#fef2f2', color: '#b91c1c', padding: '16px', borderRadius: '12px', marginBottom: '24px', fontSize: '14px', border: '1px solid #fecaca', fontWeight: '600' }}>
-                            {errorMessage}
-                          </div>
-                        )}
-                        <form onSubmit={handleBookingSubmit} style={{ display: 'grid', gap: '24px', maxWidth: '600px' }}>
+                        <ErrorBanner message={errorMessage} />
+                        <form onSubmit={handleProceedToPayment} style={{ display: 'grid', gap: '24px', maxWidth: '600px' }}>
                           <div>
                             <label style={{ display: 'block', marginBottom: '8px', fontSize: '14px', fontWeight: '600', color: '#475569' }}>Ad Soyad</label>
                             <input 
@@ -1234,7 +1353,7 @@ export default function App() {
                             </div>
                           </div>
                           <button type="submit" style={{ backgroundColor: '#10b981', color: 'white', border: 'none', padding: '18px', borderRadius: '14px', fontWeight: '700', fontSize: '16px', cursor: 'pointer', marginTop: '10px' }}>
-                            Rezervasyonu Onayla ve Tamamla ({chosenSeat.calculatedPrice} TL)
+                            Ödeme Adımına Geç ({chosenSeat.calculatedPrice} TL)
                           </button>
                         </form>
                       </div>
@@ -1284,34 +1403,6 @@ export default function App() {
                         <div style={{ padding: '20px' }}>
                           <div style={{ fontSize: '16px', fontWeight: '700', color: '#0f172a', marginBottom: '6px' }}>{route.city}</div>
                           <div style={{ fontSize: '13px', color: '#64748b' }}>{route.desc}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* YOLCU DEĞERLENDİRMELERİ */}
-                <div style={{ marginTop: '50px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '24px' }}>
-                    <Star size={22} color="#f59e0b" fill="#f59e0b" />
-                    <h3 style={{ margin: 0, fontSize: '20px', fontWeight: '700', color: '#0f172a' }}>Yolcu Deneyimleri ve Değerlendirmeler (Örnek)</h3>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
-                    {[
-                      { name: 'Ayşe K.', flight: 'İstanbul - İzmir Seferi', text: 'Koltuk seçimi ve online check-in süreci inanılmaz hızlıydı. Zamanında kalkış için teşekkürler.', rating: 5 },
-                      { name: 'Mehmet B.', flight: 'Ankara - Antalya Seferi', text: 'Uçak içi ikramlar mükemmeldi. Sistem üzerinden koltuğumu kolayca seçebilmem büyük kolaylık.', rating: 5 },
-                      { name: 'Selin T.', flight: 'İstanbul - Ankara Seferi', text: 'Kullanıcı dostu bir biletleme ekranı var. PNR kodum ile biletime saniyeler içinde eriştim.', rating: 5 }
-                    ].map((review, idx) => (
-                      <div key={idx} style={{ backgroundColor: '#ffffff', padding: '24px', borderRadius: '20px', border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.02)' }}>
-                        <div style={{ display: 'flex', gap: '4px', marginBottom: '12px' }}>
-                          {[...Array(review.rating)].map((_, i) => (
-                            <Star key={i} size={16} color="#f59e0b" fill="#f59e0b" />
-                          ))}
-                        </div>
-                        <p style={{ fontSize: '14px', color: '#334155', fontStyle: 'italic', marginBottom: '16px', lineHeight: '1.5' }}>"{review.text}"</p>
-                        <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span style={{ fontSize: '14px', fontWeight: '700', color: '#0f172a' }}>{review.name}</span>
-                          <span style={{ fontSize: '12px', color: '#94a3b8' }}>{review.flight}</span>
                         </div>
                       </div>
                     ))}
@@ -1377,7 +1468,7 @@ export default function App() {
               <input 
                 type="text" 
                 required
-                placeholder="Örn: X7K9L2"
+                placeholder="Örn: TK19AB"
                 value={searchPnr}
                 onChange={(e) => setSearchPnr(e.target.value)}
                 style={{ flex: 1, padding: '16px', borderRadius: '14px', border: '1px solid #cbd5e1', fontSize: '16px', textTransform: 'uppercase', letterSpacing: '2px', fontWeight: '700', color: '#1e293b', backgroundColor: '#ffffff' }}
@@ -1386,18 +1477,10 @@ export default function App() {
                 Sorgula
               </button>
             </form>
-            {isPnrLoading && (
-              <p style={{ color: '#64748b', fontWeight: '600' }}>Sorgulanıyor...</p>
-            )}
-            {pnrError && (
-              <div style={{ backgroundColor: '#fef2f2', color: '#b91c1c', padding: '18px', borderRadius: '14px', border: '1px solid #fecaca', fontWeight: '600', marginBottom: '16px' }}>
-                {pnrError}
-              </div>
-            )}
+            {isPnrLoading && <LoadingSpinner text="Rezervasyon sorgulanıyor..." />}
+            <ErrorBanner message={pnrError} />
             {pnrResult === 'NOT_FOUND' && (
-              <div style={{ backgroundColor: '#fef2f2', color: '#b91c1c', padding: '18px', borderRadius: '14px', border: '1px solid #fecaca', fontWeight: '600' }}>
-                Girdiğiniz PNR koduna ait aktif bir rezervasyon bulunamadı.
-              </div>
+              <ErrorBanner message="Girdiğiniz PNR koduna ait aktif bir rezervasyon bulunamadı." />
             )}
             {pnrResult && pnrResult !== 'NOT_FOUND' && (
               <div style={{ backgroundColor: '#f8fafc', padding: '28px', borderRadius: '18px', border: '1px solid #e2e8f0' }}>
