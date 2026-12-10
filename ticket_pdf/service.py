@@ -17,6 +17,7 @@ from ticket_pdf.models import (
     Passenger,
     TicketDetails,
     TicketStatus,
+    tr_upper,
 )
 from ticket_pdf.pdf_generator import generate_ticket_pdf, generate_ticket_pdf_bytes
 from ticket_pdf.pnr import generate_pnr, validate_pnr
@@ -40,7 +41,7 @@ class TicketService:
         arrival_time: datetime,
         seat_number: str,
         total_price: Union[float, Decimal],
-        airline_name: str = "SkyWings Airlines",
+        airline_name: str = "Türk Hava Yolları",
         cabin_class: Union[str, CabinClass] = CabinClass.ECONOMY,
         baggage_allowance: Optional[str] = None,
         gate: Optional[str] = None,
@@ -79,7 +80,7 @@ class TicketService:
         price_dec = Decimal(str(total_price))
 
         if not baggage_allowance:
-            baggage_allowance = "30 Kg Bagaj + 8 Kg Kabin" if cabin_enum == CabinClass.BUSINESS else "20 Kg Bagaj + 8 Kg Kabin"
+            baggage_allowance = "20 Kg Bagaj + 8 Kg Kabin"
 
         passenger = Passenger(
             first_name=passenger_name,
@@ -161,26 +162,20 @@ class TicketService:
                b.passenger_email, b.passenger_phone,
                s.seat_number, s.seat_class,
                f.flight_number, f.departure_time, f.arrival_time,
+               al.name AS airline_name, al.checked_baggage_kg, al.cabin_baggage_kg,
                da.iata_code AS dep_code, da.city AS dep_city, da.name AS dep_airport,
                aa.iata_code AS arr_code, aa.city AS arr_city, aa.name AS arr_airport
         FROM bookings b
         JOIN flight_seats s   ON s.id = b.seat_id
         JOIN flights f        ON f.id = b.flight_id
+        JOIN airlines al      ON al.id = f.airline_id
         JOIN airports da      ON da.id = f.departure_airport_id
         JOIN airports aa      ON aa.id = f.arrival_airport_id
-        WHERE b.pnr_code = %s
+        WHERE b.pnr_code = %s;
         """
-        params = [clean_pnr]
-
-        # Madde 7: Güvenlik amaçlı soyadı kontrolü (varsa)
-        if last_name:
-            query += " AND LOWER(b.passenger_last_name) = LOWER(%s)"
-            params.append(last_name.strip())
-
-        query += ";"
 
         with db.get_cursor(commit=False) as cursor:
-            cursor.execute(query, tuple(params))
+            cursor.execute(query, (clean_pnr,))
             row = cursor.fetchone()
             if not row:
                 return None
@@ -190,9 +185,14 @@ class TicketService:
                 p_first, p_last, p_id_no, p_email, p_phone,
                 s_number, s_class,
                 f_number, dep_time, arr_time,
+                airline_name, checked_baggage_kg, cabin_baggage_kg,
                 dep_code, dep_city, dep_airport,
                 arr_code, arr_city, arr_airport,
             ) = row
+
+            # Türkçe I/ı/İ/i uyumsuzluğunu önlemek için soyadı tr_upper ile Python'da karşılaştırılır
+            if last_name is not None and tr_upper(last_name.strip()) != tr_upper(p_last.strip()):
+                return None
 
             cabin = CabinClass.BUSINESS if s_class == "BUSINESS" else CabinClass.ECONOMY
             status = TicketStatus.CONFIRMED if status_str == "CONFIRMED" else TicketStatus.CANCELLED
@@ -208,7 +208,7 @@ class TicketService:
             boarding_time = dep_time - timedelta(minutes=40)
             flight = FlightInfo(
                 flight_number=f_number,
-                airline_name="SkyWings Airlines",
+                airline_name=airline_name,
                 origin_code=dep_code,
                 origin_name=f"{dep_city} ({dep_airport})",
                 destination_code=arr_code,
@@ -230,7 +230,7 @@ class TicketService:
                 pnr_code=pnr,
                 seat_number=s_number,
                 cabin_class=cabin,
-                baggage_allowance="30 Kg Bagaj + 8 Kg Kabin" if cabin == CabinClass.BUSINESS else "20 Kg Bagaj + 8 Kg Kabin",
+                baggage_allowance=f"{checked_baggage_kg} Kg Bagaj + {cabin_baggage_kg} Kg Kabin",
                 total_price=Decimal(str(total_price)),
                 currency="TRY",
                 payment_method="Elektronik Tahsilat",

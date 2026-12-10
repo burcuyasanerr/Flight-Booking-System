@@ -4,11 +4,14 @@ Madde 27: İptal edilmiş bilet, özel karakter (<), Türkçe harf (i/ı),
 50+ karakterli isim ve PDF metin doğrulama testleri.
 """
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
+import os
 from pathlib import Path
 import unittest
 import fitz  # PyMuPDF ile PDF içerik doğrulama
+import psycopg2
 
 from ticket_pdf.models import (
     CabinClass,
@@ -183,6 +186,174 @@ class TestPDFGenerationAdvanced(unittest.TestCase):
         self.assertIn("FATMA ZEHRA NURAY", page_text)
         self.assertIn("KARAOSMANOĞLULLARI", page_text)
         self.assertIn("1,200.00 TRY", page_text)
+
+
+class _FakeCursor:
+    def __init__(self, row):
+        self._row = row
+        self.executed_query = ""
+
+    def execute(self, query, params=None):
+        self.executed_query = query
+
+    def fetchone(self):
+        return self._row
+
+
+class _FakeDBManager:
+    def __init__(self, row):
+        self.cursor = _FakeCursor(row)
+
+    @contextmanager
+    def get_cursor(self, commit=False):
+        yield self.cursor
+
+
+class TestTicketDatabaseMappingAndSurname(unittest.TestCase):
+    """Havayolu/bagaj eşlemesi ve Türkçe soyadı doğrulaması birim testleri"""
+
+    def _sample_db_row(self, last_name="Işık", airline="Pegasus", checked_kg=15, cabin_kg=8):
+        dep = datetime.now() + timedelta(days=3)
+        arr = dep + timedelta(hours=1, minutes=10)
+        return (
+            "PC99XY",
+            "CONFIRMED",
+            Decimal("1200.00"),
+            datetime.now(),
+            "Ayşe",
+            last_name,
+            "12345678901",
+            "ayse@example.com",
+            "+905551234567",
+            "12B",
+            "ECONOMY",
+            "PC-1820",
+            dep,
+            arr,
+            airline,
+            checked_kg,
+            cabin_kg,
+            "SAW",
+            "İstanbul",
+            "Sabiha Gökçen Havalimanı",
+            "ADB",
+            "İzmir",
+            "Adnan Menderes Havalimanı",
+        )
+
+    def test_turkish_surname_matching_is_case_insensitive(self):
+        fake_db = _FakeDBManager(self._sample_db_row(last_name="Işık"))
+        for variant in ("Işık", "IŞIK", "ışık", " Işık "):
+            ticket = TicketService.get_ticket_from_db("PC99XY", last_name=variant, db_manager=fake_db)
+            self.assertIsNotNone(ticket, f"Soyadı varyantı eşleşmeli: {variant}")
+
+        self.assertIsNone(TicketService.get_ticket_from_db("PC99XY", last_name="Kaya", db_manager=fake_db))
+        self.assertIsNone(TicketService.get_ticket_from_db("PC99XY", last_name="", db_manager=fake_db))
+        self.assertIn("JOIN airlines", fake_db.cursor.executed_query)
+
+    def test_airline_and_baggage_come_from_db_query(self):
+        fake_db = _FakeDBManager(self._sample_db_row(airline="Pegasus", checked_kg=15, cabin_kg=8))
+        ticket = TicketService.get_ticket_from_db("PC99XY", last_name="IŞIK", db_manager=fake_db)
+        self.assertIsNotNone(ticket)
+        self.assertEqual(ticket.flight.airline_name, "Pegasus")
+        self.assertEqual(ticket.ticket.baggage_allowance, "15 Kg Bagaj + 8 Kg Kabin")
+
+
+class TestTicketFromTestDB(unittest.TestCase):
+    """Ayrı flight_booking_test veritabanında TK19AB PDF ve Türkçe soyadı doğrulaması"""
+
+    test_db_name = os.environ.get("TEST_DB_NAME", "flight_booking_test")
+    db_mgr = None
+    is_db_connected = False
+
+    @classmethod
+    def setUpClass(cls):
+        from concurrency.config import DatabaseConfig
+        from concurrency.db import DatabaseManager
+
+        base_cfg = DatabaseConfig()
+        try:
+            admin_conn = psycopg2.connect(
+                host=base_cfg.host,
+                port=base_cfg.port,
+                user=base_cfg.user,
+                password=base_cfg.password,
+                dbname="postgres",
+                connect_timeout=5,
+            )
+            admin_conn.autocommit = True
+        except psycopg2.OperationalError:
+            cls.is_db_connected = False
+            return
+
+        cls.admin_conn = admin_conn
+        cls.base_cfg = base_cfg
+        database_dir = Path(__file__).resolve().parents[2] / "database"
+
+        with admin_conn.cursor() as cur:
+            cur.execute(f'DROP DATABASE IF EXISTS "{cls.test_db_name}" WITH (FORCE);')
+            cur.execute(f"CREATE DATABASE \"{cls.test_db_name}\" ENCODING 'UTF8' TEMPLATE template0;")
+
+        load_conn = psycopg2.connect(
+            host=base_cfg.host,
+            port=base_cfg.port,
+            user=base_cfg.user,
+            password=base_cfg.password,
+            dbname=cls.test_db_name,
+            connect_timeout=5,
+        )
+        load_conn.autocommit = True
+        try:
+            with load_conn.cursor() as cur:
+                cur.execute("SET seed.days = '10';")
+                for sql_name in ("schema.sql", "seed.sql"):
+                    cur.execute((database_dir / sql_name).read_text(encoding="utf-8"))
+        finally:
+            load_conn.close()
+
+        test_cfg = DatabaseConfig(
+            host=base_cfg.host,
+            port=base_cfg.port,
+            dbname=cls.test_db_name,
+            user=base_cfg.user,
+            password=base_cfg.password,
+            min_conn=1,
+            max_conn=5,
+        )
+        cls.db_mgr = DatabaseManager(test_cfg)
+        cls.is_db_connected = True
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.db_mgr is not None:
+            cls.db_mgr.close_pool()
+            cls.db_mgr = None
+        if getattr(cls, "admin_conn", None) is not None:
+            try:
+                with cls.admin_conn.cursor() as cur:
+                    cur.execute(f'DROP DATABASE IF EXISTS "{cls.test_db_name}" WITH (FORCE);')
+            finally:
+                cls.admin_conn.close()
+                cls.admin_conn = None
+
+    def setUp(self):
+        if not self.is_db_connected:
+            self.skipTest("PostgreSQL veritabanı bağlantısı aktif değil.")
+
+    def test_tk19ab_pdf_shows_thy_and_real_baggage_and_turkish_surname(self):
+        ticket = TicketService.get_ticket_from_db("TK19AB", last_name="YILMAZ", db_manager=self.db_mgr)
+        self.assertIsNotNone(ticket)
+        self.assertEqual(ticket.flight.airline_name, "Türk Hava Yolları")
+        self.assertEqual(ticket.ticket.baggage_allowance, "20 Kg Bagaj + 8 Kg Kabin")
+
+        self.assertIsNotNone(TicketService.get_ticket_from_db("TK19AB", last_name="yılmaz", db_manager=self.db_mgr))
+        self.assertIsNone(TicketService.get_ticket_from_db("TK19AB", last_name="Kaya", db_manager=self.db_mgr))
+
+        pdf_bytes = TicketService.issue_ticket_pdf_bytes(ticket)
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        normalized_text = " ".join(doc[0].get_text().split())
+        self.assertIn("TÜRK HAVA YOLLARI", normalized_text)
+        self.assertIn("20 Kg Bagaj + 8 Kg Kabin", normalized_text)
 
 
 if __name__ == "__main__":
