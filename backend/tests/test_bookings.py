@@ -344,3 +344,48 @@ def test_limiter_disabled_when_max_attempts_is_zero():
     assert limiter.retry_after("ip") is None
     limiter.record_failure("ip")
     assert limiter.retry_after("ip") is None
+
+
+# --- Bilet e-postası ---------------------------------------------------------
+
+@pytest.mark.usefixtures("fresh_db")
+def test_purchase_schedules_ticket_email(client, ahmet, monkeypatch):
+    """Başarılı satın almadan sonra PDF e-postası arka planda, doğru PNR ve adrese gönderilmeli."""
+    from backend.routers import bookings as bookings_router
+    from backend.services import db_manager
+
+    calls = []
+    monkeypatch.setattr(bookings_router, "send_ticket_email_background", lambda **kwargs: calls.append(kwargs))
+
+    s = seat(client, 1, "3C")
+    assert client.post(f"/api/seats/{s['id']}/lock", json={}, headers=ahmet).status_code == 200
+    response = client.post("/api/bookings", json={"seat_id": s["id"], **PASSENGER}, headers=ahmet)
+    assert response.status_code == 201, response.text
+
+    assert calls == [{
+        "pnr_code": response.json()["pnr_code"],
+        "recipient_email": PASSENGER["passenger_email"],
+        "db_manager": db_manager,
+    }]
+
+    # Satın alma başarısızsa e-posta gönderilmez
+    again = client.post("/api/bookings", json={"seat_id": s["id"], **PASSENGER}, headers=ahmet)
+    assert again.status_code == 409
+    assert len(calls) == 1
+
+
+@pytest.mark.usefixtures("fresh_db")
+def test_purchase_succeeds_when_email_sending_fails(client, ahmet, monkeypatch):
+    """SMTP hatası satın almayı bozmamalı: bilet oluşur, cevap 201 döner."""
+    from backend.routers import bookings as bookings_router
+
+    def broken_sender(**kwargs):
+        raise RuntimeError("SMTP sunucusuna bağlanılamadı")
+
+    monkeypatch.setattr(bookings_router, "send_ticket_email_background", broken_sender)
+
+    s = seat(client, 1, "3D")
+    assert client.post(f"/api/seats/{s['id']}/lock", json={}, headers=ahmet).status_code == 200
+    response = client.post("/api/bookings", json={"seat_id": s["id"], **PASSENGER}, headers=ahmet)
+    assert response.status_code == 201, response.text
+    assert seat(client, 1, "3D")["status"] == "BOOKED"

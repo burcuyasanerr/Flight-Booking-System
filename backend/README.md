@@ -112,6 +112,9 @@ Başka birinin oturumuyla tutulan koltuk devralınamaz.
    tek bir transaction içinde hesaplanır; cevap PNR sorgusuyla aynı biçimdedir (201).
 3. Cevaptaki `pdf_url` (örn. `/api/bookings/pnr/K7M2QX/pdf?last_name=I%C5%9F%C4%B1k`) ile bilet
    hemen indirilir. Bu alan PNR sorgusu ve biletlerim cevaplarında da vardır.
+4. `.env`'de `SMTP_ENABLED=true` ve SMTP ayarları doluysa bilet PDF'i, cevap döndükten sonra
+   arka planda yolcunun e-posta adresine (`passenger_email`) gönderilir (`ticket_pdf/email_sender.py`).
+   Varsayılan olarak kapalıdır. E-posta gönderilemese de satın alma başarılı sayılır ve bilet geçerli kalır.
 
 **PNR sorgusunda hatalı deneme sınırı:** Aynı istemci (IP adresi) 15 dakika içinde 5 kez
 yanlış PNR/soyad denerse (`404`), sorgu ve PDF indirme geçici olarak `429 TOO_MANY_ATTEMPTS`
