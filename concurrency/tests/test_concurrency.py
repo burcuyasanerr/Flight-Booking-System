@@ -6,10 +6,14 @@ pessimistic mod, cleanup_expired_locks ve oturum kilit sınırı testleri.
 
 from datetime import datetime, timedelta
 from decimal import Decimal
+import os
+from pathlib import Path
 import unittest
 
-from concurrency.config import ConcurrencyConfig
-from concurrency.db import db_manager
+import psycopg2
+
+from concurrency.config import ConcurrencyConfig, DatabaseConfig
+from concurrency.db import DatabaseManager
 from concurrency.lock_manager import SeatLockManager
 from concurrency.models import (
     BookingResult,
@@ -54,17 +58,85 @@ class TestConcurrencyModels(unittest.TestCase):
 
 
 class TestLiveConcurrency(unittest.TestCase):
-    """Canlı PostgreSQL veritabanı üzerindeki kapsamlı eşzamanlılık testleri"""
+    """Ayrı flight_booking_test veritabanı üzerinde kapsamlı eşzamanlılık testleri"""
+
+    test_db_name = os.environ.get("TEST_DB_NAME", "flight_booking_test")
+    test_db_manager = None
+    admin_conn = None
+    is_db_connected = False
 
     @classmethod
     def setUpClass(cls):
-        cls.is_db_connected = db_manager.check_connection()
+        base_cfg = DatabaseConfig()
+        try:
+            admin_conn = psycopg2.connect(
+                host=base_cfg.host,
+                port=base_cfg.port,
+                user=base_cfg.user,
+                password=base_cfg.password,
+                dbname="postgres",
+                connect_timeout=5,
+            )
+            admin_conn.autocommit = True
+        except psycopg2.OperationalError:
+            cls.is_db_connected = False
+            return
+
+        cls.admin_conn = admin_conn
+        database_dir = Path(__file__).resolve().parents[2] / "database"
+
+        with admin_conn.cursor() as cur:
+            cur.execute(f'DROP DATABASE IF EXISTS "{cls.test_db_name}" WITH (FORCE);')
+            cur.execute(f'CREATE DATABASE "{cls.test_db_name}" ENCODING \'UTF8\' TEMPLATE template0;')
+
+        load_conn = psycopg2.connect(
+            host=base_cfg.host,
+            port=base_cfg.port,
+            user=base_cfg.user,
+            password=base_cfg.password,
+            dbname=cls.test_db_name,
+            connect_timeout=5,
+        )
+        load_conn.autocommit = True
+        try:
+            with load_conn.cursor() as cur:
+                # Tarife 30 yerine 10 güne kurulur (hız için); 1-10 numaralı örnek uçuşlar yine yerinde
+                cur.execute("SET seed.days = '10';")
+                for sql_name in ("schema.sql", "seed.sql"):
+                    cur.execute((database_dir / sql_name).read_text(encoding="utf-8"))
+        finally:
+            load_conn.close()
+
+        test_cfg = DatabaseConfig(
+            host=base_cfg.host,
+            port=base_cfg.port,
+            dbname=cls.test_db_name,
+            user=base_cfg.user,
+            password=base_cfg.password,
+            min_conn=5,
+            max_conn=25,
+        )
+        cls.test_db_manager = DatabaseManager(test_cfg)
+        cls.is_db_connected = cls.test_db_manager.check_connection()
         cls.custom_config = ConcurrencyConfig(
             lock_duration_minutes=5,
             max_retries=3,
             max_seats_per_session=3,  # Test için düşük sınır
         )
-        cls.lock_mgr = SeatLockManager(db_manager, config=cls.custom_config)
+        cls.lock_mgr = SeatLockManager(cls.test_db_manager, config=cls.custom_config)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.test_db_manager is not None:
+            cls.test_db_manager.close_pool()
+            cls.test_db_manager = None
+        if cls.admin_conn is not None:
+            try:
+                with cls.admin_conn.cursor() as cur:
+                    cur.execute(f'DROP DATABASE IF EXISTS "{cls.test_db_name}" WITH (FORCE);')
+            finally:
+                cls.admin_conn.close()
+                cls.admin_conn = None
 
     def setUp(self):
         if not self.is_db_connected:
@@ -256,6 +328,44 @@ class TestLiveConcurrency(unittest.TestCase):
         self.assertEqual(report.successful_locks, 1)
         self.assertEqual(report.failed_locks, 5)
         self.assertEqual(report.errors, 0)
+        self.assertTrue(report.is_consistent)
+
+    def test_concurrent_simulation_20_users_optimistic_and_pessimistic(self):
+        """20 eşzamanlı kullanıcı testinde hem optimistic hem pessimistic modda tam 1 kilit başarılı olmalı"""
+        for idx, use_pessimistic in enumerate((False, True)):
+            target_seat_id = 25 + idx
+            self._reset_seat(target_seat_id)
+            self.addCleanup(self._reset_seat, target_seat_id)
+
+            sim = ConcurrencySimulator(self.lock_mgr)
+            report = sim.run_concurrent_lock_test(
+                seat_id=target_seat_id,
+                concurrent_users=20,
+                use_pessimistic=use_pessimistic,
+            )
+
+            self.assertEqual(report.successful_locks, 1)
+            self.assertEqual(report.failed_locks, 19)
+            self.assertEqual(report.errors, 0)
+            self.assertTrue(report.is_consistent)
+
+    def test_multi_flight_concurrent_simulation(self):
+        """Farklı uçuşlardaki koltuklara aynı anda istek atıldığında her koltukta en fazla 1 kilit başarılı olmalı"""
+        seat_ids = [25, 45]
+        for sid in seat_ids:
+            self._reset_seat(sid)
+            self.addCleanup(self._reset_seat, sid)
+
+        sim = ConcurrencySimulator(self.lock_mgr)
+        report = sim.run_multi_flight_lock_test(
+            seat_ids=seat_ids,
+            concurrent_users=10,
+            use_pessimistic=False,
+        )
+
+        self.assertEqual(report.errors, 0)
+        self.assertEqual(report.successful_locks, 2)
+        self.assertEqual(report.failed_locks, 8)
         self.assertTrue(report.is_consistent)
 
 
