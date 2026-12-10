@@ -5,9 +5,9 @@ SET client_encoding = 'UTF8';
 -- Havalimanları
 INSERT INTO airports (iata_code, name, city, country, latitude, longitude) VALUES
 ('IST', 'İstanbul Havalimanı',          'İstanbul',  'Türkiye', 41.275278, 28.751944),
-('SAW', 'Sabiha Gökçen Havalimanı',     'İstanbul',  'Türkiye', 40.898611, 29.309167),
-('ESB', 'Esenboğa Havalimanı',          'Ankara',    'Türkiye', 40.128056, 32.995000),
-('ADB', 'Adnan Menderes Havalimanı',    'İzmir',     'Türkiye', 38.292500, 27.156944),
+('SAW', 'İstanbul Sabiha Gökçen Havalimanı', 'İstanbul',  'Türkiye', 40.898611, 29.309167),
+('ESB', 'Ankara Esenboğa Havalimanı', 'Ankara',    'Türkiye', 40.128056, 32.995000),
+('ADB', 'İzmir Adnan Menderes Havalimanı', 'İzmir',     'Türkiye', 38.292500, 27.156944),
 ('AYT', 'Antalya Havalimanı',           'Antalya',   'Türkiye', 36.898611, 30.800556),
 ('TZX', 'Trabzon Havalimanı',           'Trabzon',   'Türkiye', 40.995278, 39.789722),
 ('DLM', 'Dalaman Havalimanı',           'Muğla',     'Türkiye', 36.713056, 28.792500),
@@ -20,9 +20,9 @@ INSERT INTO airports (iata_code, name, city, country, latitude, longitude) VALUE
 ('VAN', 'Van Ferit Melen Havalimanı',   'Van',       'Türkiye', 38.468219, 43.332300),
 ('SZF', 'Samsun Çarşamba Havalimanı',   'Samsun',    'Türkiye', 41.254501, 36.567101),
 ('KYA', 'Konya Havalimanı',             'Konya',     'Türkiye', 37.979000, 32.561901),
-('MLX', 'Malatya Havalimanı',           'Malatya',   'Türkiye', 38.435347, 38.091006),
+('MLX', 'Malatya Erhaç Havalimanı', 'Malatya',   'Türkiye', 38.435347, 38.091006),
 ('HTY', 'Hatay Havalimanı',             'Hatay',     'Türkiye', 36.362778, 36.282222),
-('NAV', 'Kapadokya Havalimanı',         'Nevşehir',  'Türkiye', 38.771900, 34.534500),
+('NAV', 'Nevşehir Kapadokya Havalimanı', 'Nevşehir',  'Türkiye', 38.771900, 34.534500),
 ('EZS', 'Elazığ Havalimanı',            'Elazığ',    'Türkiye', 38.606899, 39.291401);
 
 -- Havayolları
