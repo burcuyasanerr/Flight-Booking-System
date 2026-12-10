@@ -247,6 +247,63 @@ class TicketPDFBuilder:
             textColor=colors.white,
         )
 
+    @staticmethod
+    def _count_wrapped_lines(words: list[str], font_name: str, font_size: float, max_width: float) -> int:
+        """Verilen sütun genişliğinde kelime bazlı sarmalamanın kaç satır tutacağını hesaplar."""
+        space_w = pdfmetrics.stringWidth(" ", font_name, font_size)
+        lines = 1
+        current_w = 0.0
+        for word in words:
+            word_w = pdfmetrics.stringWidth(word, font_name, font_size)
+            if current_w == 0.0:
+                current_w = word_w
+            elif current_w + space_w + word_w <= max_width:
+                current_w += space_w + word_w
+            else:
+                lines += 1
+                current_w = word_w
+        return lines
+
+    def _fit_bold_style(
+        self,
+        style_name: str,
+        text: str,
+        max_width: float,
+        base_size: float = 10.5,
+        min_size: float = 6.5,
+        max_lines: int = 2,
+    ) -> ParagraphStyle:
+        """
+        Uzun yolcu adlarında kelime ortasından bölünmeyi önlemek için yazı boyutunu
+        sütun genişliğine göre küçültür ve kelime bazlı satır bölme uygular.
+        """
+        words = [w for w in text.split() if w]
+        chosen_size = base_size
+        can_wrap_cleanly = True
+
+        if words:
+            size = base_size
+            while size >= min_size - 1e-6:
+                longest_word_w = max(pdfmetrics.stringWidth(w, FONT_BOLD, size) for w in words)
+                if longest_word_w <= max_width and self._count_wrapped_lines(words, FONT_BOLD, size, max_width) <= max_lines:
+                    chosen_size = size
+                    can_wrap_cleanly = True
+                    break
+                size -= 0.5
+            else:
+                chosen_size = min_size
+                longest_word_w = max(pdfmetrics.stringWidth(w, FONT_BOLD, chosen_size) for w in words)
+                can_wrap_cleanly = longest_word_w <= max_width
+
+        leading = round(max(chosen_size + 2.5, chosen_size * 1.24), 2)
+        return ParagraphStyle(
+            style_name,
+            parent=self.style_val_bold,
+            fontSize=chosen_size,
+            leading=leading,
+            splitLongWords=0 if can_wrap_cleanly else 1,
+        )
+
     def build_header(self) -> Table:
         """Üst başlık ve PNR rozeti bloğu"""
         airline = xml_escape(tr_upper(self.ticket.flight.airline_name))
@@ -360,6 +417,9 @@ class TicketPDFBuilder:
             ])
         )
 
+        passenger_name_style = self._fit_bold_style(
+            "PassengerNameFit", p.full_name, max_width=(4.7 * cm) - 6
+        )
         row1_data = [
             [
                 Paragraph("YOLCU ADI SOYADI / PASSENGER", self.style_label),
@@ -368,7 +428,7 @@ class TicketPDFBuilder:
                 Paragraph("BİNİŞ SAATİ / BOARDING", self.style_label),
             ],
             [
-                Paragraph(f"<b>{xml_escape(p.full_name)}</b>", self.style_val_bold),
+                Paragraph(f"<b>{xml_escape(p.full_name)}</b>", passenger_name_style),
                 Paragraph(f"<b>{xml_escape(t.seat_number)}</b>", self.style_val_bold),
                 Paragraph(f"<b>{gate_display}</b>", self.style_val_bold),
                 Paragraph(f"<b>{boarding_time_str}</b>", self.style_val_bold),
@@ -421,9 +481,12 @@ class TicketPDFBuilder:
         qr_flowable = _create_qr_image(self.ticket)
         barcode_flowable = _create_barcode(self.ticket)
 
+        stub_name_style = self._fit_bold_style(
+            "StubNameFit", p.stub_name, max_width=(5.4 * cm) - 16
+        )
         stub_data = [
             [Paragraph("<font size=7 color='#64748B'>KUPON / PASSENGER STUB</font>", self.style_label)],
-            [Paragraph(f"<b>{xml_escape(p.stub_name)}</b>", self.style_val_bold)],
+            [Paragraph(f"<b>{xml_escape(p.stub_name)}</b>", stub_name_style)],
             [Paragraph(f"<font size=7 color='#64748B'>UÇUŞ:</font> <b>{xml_escape(f.flight_number)}</b> &nbsp;&nbsp; "
                        f"<font size=7 color='#64748B'>PNR:</font> <b>{xml_escape(t.pnr_code)}</b>", self.style_info_text)],
             [Paragraph(f"<b>{xml_escape(f.origin_code)} &gt; {xml_escape(f.destination_code)}</b>", self.style_val_bold)],

@@ -68,7 +68,8 @@ Flight-Booking-System/
 ├── backend/        # Sunucu tarafı ve API servisleri
 ├── frontend/       # Kullanıcı arayüzü ve harita üzerinde uçuş güzergâhı görselleştirme
 ├── concurrency/    # Aktif koltuk seçiminde eşzamanlılık (concurrency) çakışma yönetimi
-└── ticket_pdf/     # PNR kodu üretimi ve bilet PDF çıktısı oluşturma
+├── ticket_pdf/     # PNR kodu üretimi ve bilet PDF çıktısı oluşturma
+└── docs/rapor/     # Proje raporu ve test dokümantasyonu
 ```
 
 ---
@@ -258,6 +259,22 @@ erDiagram
 | `GET` | `/api/bookings/pnr/:pnr?last_name=` | PNR + soyad ile bilet sorgula | ✅ |
 | `GET` | `/api/bookings/pnr/:pnr/pdf?last_name=` | Bilet PDF'ini indir | ✅ |
 | `PATCH` | `/api/bookings/pnr/:pnr/cancel` 🔒 | Bileti iptal et | ✅ |
+
+---
+
+## 🧪 Testler ve Proje Raporu
+
+Tüm test paketleri geçici `flight_booking_test` veritabanı kurup siler; asıl `flight_booking` veritabanına dokunulmaz:
+
+```bash
+python -m unittest discover -s ticket_pdf/tests -v
+python -m unittest discover -s concurrency/tests -v
+python -m pytest backend/tests -v
+```
+
+- Yük testi ve eşzamanlılık metrikleri: **[concurrency/README.md](concurrency/README.md)**
+- PNR & PDF dokümantasyonu: **[ticket_pdf/README.md](ticket_pdf/README.md)**
+- Proje raporu: **[docs/rapor/proje-raporu.md](docs/rapor/proje-raporu.md)**
 
 ---
 
