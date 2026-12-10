@@ -12,7 +12,7 @@ Kullanıcının kalkış–varış noktası ve tarih seçerek uçuş aradığı,
 1. **Uçuş Arama:** Havalimanı kodu veya şehir + tarih ile uçuş listeleme; geçmiş ve iptal edilmiş uçuşların doğru yönetimi.
 2. **Harita Görselleştirme (2. Üye):** Leaflet + OpenStreetMap ile havalimanları ve uçuş güzergâhlarının harita üzerinde çizilmesi.
 3. **Koltuk Seçimi & Concurrency Yönetimi (3. Üye):** Aynı anda aynı koltuğa tıklayan kullanıcılardan yalnızca birinin koltuğu alabilmesi; diğerlerinin `409 Conflict` uyarısı alması.
-4. **Bilet Satın Alma & PNR + PDF Çıktısı (3. Üye):** Ödeme onayında tek transaction içinde 6 haneli PNR üretilmesi (`0/O/1/I` hariç) ve Türkçe karakter + QR kod + Code128 barkod destekli A4 PDF bilet indirilmesi.
+4. **Bilet Satın Alma & PNR + PDF Çıktısı (3. Üye):** Ödeme onayında tek transaction içinde 6 haneli PNR üretilmesi (`0/O/1/I` hariç), Türkçe karakter + QR kod + Code128 barkod destekli A4 PDF bilet indirilmesi ve isteğe bağlı olarak satın alma sonrası bilet PDF'inin arka planda e-postayla gönderilmesi.
 5. **Ek Özellikler (Tamamlanan Backend):** Kullanıcı kayıt/giriş (`bcrypt` + JWT), "Biletlerim", PNR + soyad ile bilet sorgulama (hatalı deneme sınırlı) ve bilet iptali.
 
 ---
@@ -24,7 +24,7 @@ flowchart LR
     FE["Frontend (React + Vite :5173)\nArama, Harita (Leaflet), Koltuk Haritası"]
     BE["Backend (FastAPI :5000/api)\nAuth, Flights, Seats, Bookings"]
     CON["concurrency/\nOptimistic & Pessimistic Locking\nThreadedConnectionPool"]
-    PDF["ticket_pdf/\nPNR Üretici + ReportLab PDF & QR"]
+    PDF["ticket_pdf/\nPNR + ReportLab PDF, QR & E-posta"]
     DB[("PostgreSQL 17\nflight_booking")]
 
     FE -- "HTTP / JSON" --> BE
@@ -37,7 +37,7 @@ flowchart LR
 ### Ekip ve Görev Dağılımı
 - **1. Üye (Burcu Yaşaner):** `database/`, `backend/` — PostgreSQL şeması, 30 günlük haftalık tarife seed verisi, FastAPI REST uç noktaları, JWT kimlik doğrulama, hata yönetimi ve rate limiting.
 - **2. Üye (Melike Yıldız):** `frontend/` — React + Vite arayüzü, Leaflet harita görselleştirmesi, koltuk haritası ve API entegrasyonu.
-- **3. Üye (Bahri Yıldırım):** `concurrency/`, `ticket_pdf/`, testler, CI ve raporlama — Optimistic/Pessimistic koltuk kilitleme, yarış koşulu simülatörü, PNR üretimi, ReportLab PDF bilet/biniş kartı üretimi ve yük testleri.
+- **3. Üye (Bahri Yıldırım):** `concurrency/`, `ticket_pdf/`, testler, CI ve raporlama — Optimistic/Pessimistic koltuk kilitleme, yarış koşulu simülatörü, PNR üretimi, ReportLab PDF bilet/biniş kartı üretimi, arka planda SMTP ile bilet e-posta gönderimi ve yük testleri.
 
 ---
 
@@ -96,8 +96,9 @@ Detaylı değerlendirme ve `DB_MAX_CONN=40–50` / PgBouncer önerisi [`concurre
 
 - **Güvenli PNR Alfabesi:** `0`, `O`, `1`, `I` karakterleri hariç tutularak 6 haneli kriptografik rastgele PNR kodu üretilir; veritabanı `CHECK (pnr_code ~ '^[A-Z0-9]{6}$')` kuralıyla uyumludur.
 - **Gerçek Havayolu ve Bagaj Verisi:** `TicketService.get_ticket_from_db()` sorgusu `airlines` tablosunu `JOIN` ederek havayolu adını (`Türk Hava Yolları`, `Pegasus`, `AJet`) ve gerçek bagaj hakkını (`checked_baggage_kg` + `cabin_baggage_kg`) PDF'e aktarır.
-- **Türkçe Karakter & Güvenlik:** ReportLab üzerinden Arial/Segoe UI/DejaVu Sans TTF fontları kaydedilir; `tr_upper()` ile `i -> İ`, `ı -> I` dönüşümü ve soyad doğrulaması yapılır; kullanıcı metinleri `xml_escape()` ile korunur.
+- **Türkçe Karakter, Uzun İsim & Güvenlik:** ReportLab üzerinden Arial/Segoe UI/DejaVu Sans TTF fontları kaydedilir; `tr_upper()` ile `i -> İ`, `ı -> I` dönüşümü ve soyad doğrulaması yapılır; kullanıcı metinleri `xml_escape()` ile korunur; uzun yolcu adlarında sütun genişliğine göre yazı boyutu dinamik küçültülüp kelime bazlı satır bölme uygulanır.
 - **QR Kod, Code128 Barkod ve İptal Tasarımı:** Sağ kuponda taranabilir QR kod ve kapı tarayıcıları için Code128 barkod bulunur; iptal edilmiş biletlerde kırmızı `İPTAL EDİLMİŞTİR` uyarı bandı gösterilir.
+- **Satın Alma Sonrası E-posta ile PDF Gönderimi:** `POST /api/bookings` başarılı olduğunda FastAPI `BackgroundTasks` üzerinden `ticket_pdf/email_sender.py` (`send_ticket_email_background`) tetiklenir. `.env` dosyasında `SMTP_ENABLED=true` ve SMTP bilgileri tanımlıysa bilet PDF'i (`bilet_<PNR>.pdf`) yolcunun `passenger_email` adresine arka planda gönderilir; varsayılan olarak kapalıdır ve SMTP hatası durumunda dahi satın alma yanıtı (`201`) ve bilet geçerliliği etkilenmez.
 
 ---
 
@@ -105,10 +106,10 @@ Detaylı değerlendirme ve `DB_MAX_CONN=40–50` / PgBouncer önerisi [`concurre
 
 Tüm test paketleri `flight_booking_test` adında izole bir test veritabanı kurup iş bitince siler:
 
-- `ticket_pdf/tests`: **13/13** test başarılı (PNR üretimi, Türkçe karakter/büyük harf dönüşümü, XML kaçışı, iptal bilet düzeni, gerçek havayolu/bagaj eşlemesi ve `TK19AB` canlı PDF metin doğrulaması).
+- `ticket_pdf/tests`: **18/18** test başarılı (PNR üretimi, Türkçe karakter/büyük harf dönüşümü, XML kaçışı, uzun yolcu ismi PDF metin denetimi, iptal bilet düzeni, gerçek havayolu/bagaj eşlemesi, `TK19AB` canlı PDF doğrulaması ve SMTP e-posta gönderici testleri).
 - `concurrency/tests`: **12/12** test başarılı (modeller, optimistic/pessimistic kilitleme, süre uzatma, süresi dolmuş kilit temizliği, oturum limiti, atomik satın alma, 6 ve 20 eşzamanlı kullanıcı yarış testi, çoklu uçuş testi).
-- `backend/tests`: **77/77** test başarılı (kimlik doğrulama, uçuş arama, günlük fiyat şeridi, rotalar, koltuk kilitleme, satın alma, PNR sorgu sınırı, PDF indirme, iptal).
-- **Toplam:** **102/102** test başarılı.
+- `backend/tests`: **80/80** test başarılı (kimlik doğrulama, uçuş arama, Çukurova Havalimanı `COV` kontrolü, günlük fiyat şeridi, rotalar, koltuk kilitleme, satın alma, satın alma sonrası arka plan PDF e-postası, PNR sorgu sınırı, PDF indirme, iptal).
+- **Toplam:** **110/110** test başarılı.
 
 ---
 
@@ -119,5 +120,5 @@ Tüm test paketleri `flight_booking_test` adında izole bir test veritabanı kur
 ### Önerilen 2–3 Dakikalık Demo Videosu Akışı
 1. **Uçuş Arama ve Harita (0:00–0:35):** İstanbul → Ankara ve yarının tarihi seçilir; uçuşlar ve Leaflet haritası üzerindeki güzergâh gösterilir.
 2. **Eşzamanlı Koltuk Kilitleme – İki Tarayıcı Penceresi (0:35–1:25):** İki farklı tarayıcı penceresinde aynı uçuşun koltuk haritası açılır; aynı koltuğa art arda/aynı anda tıklandığında ilk pencerenin koltuğu kilitlediği, ikinci pencerenin ise `409` uyarısı aldığı gösterilir.
-3. **Satın Alma, PNR ve PDF İndirme (1:25–2:05):** Yolcu bilgileri girilip bilet alınır; üretilen 6 haneli PNR görüntülenir ve indirilen PDF bileti açılır (Türkçe karakterler, havayolu adı, bagaj hakkı, QR kod ve barkod gösterilir).
+3. **Satın Alma, PNR ve PDF İndirme (1:25–2:05):** Yolcu bilgileri girilip bilet alınır; üretilen 6 haneli PNR görüntülenir, indirilen PDF bileti açılır (Türkçe karakterler, havayolu adı, bagaj hakkı, QR kod ve barkod gösterilir) ve SMTP etkinse bilet PDF'inin e-postayla iletildiği gösterilir.
 4. **İptal, Tekrar Satış ve Concurrency Test Kanıtı (2:05–2:45):** Bilet iptal edilip koltuğun tekrar `AVAILABLE` olduğu ve terminalde `python -m concurrency.cli --simulate --seat 2 --users 20` / `pytest` çıktıları gösterilir.
