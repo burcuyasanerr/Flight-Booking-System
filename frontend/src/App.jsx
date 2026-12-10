@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
-import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, Star, Globe, Award, Users, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut } from 'lucide-react';
-import { getAirports, getBookingByPnr, getErrorMessage, getRoutes, getTicketPdfUrl, searchFlights } from './api';
+import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, Star, Globe, Award, Users, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut, Clock, Briefcase, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { getAirports, getBookingByPnr, getDailyPrices, getErrorMessage, getRoutes, getTicketPdfUrl, searchFlights } from './api';
 import SeatSelection from './SeatSelection';
 
 const STATUS_LABELS = {
@@ -11,13 +11,32 @@ const STATUS_LABELS = {
   COMPLETED: { text: 'Tamamlandı', bg: '#f1f5f9', color: '#475569' }
 };
 
-const getLocalDateString = (daysOffset = 0) => {
-  const d = new Date();
+const getLocalDateString = (daysOffset = 0, baseDateStr = null) => {
+  const d = baseDateStr ? new Date(`${baseDateStr}T12:00:00`) : new Date();
   d.setDate(d.getDate() + daysOffset);
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+};
+
+const formatDuration = (minutes) => {
+  if (!minutes && minutes !== 0) return '';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}dk`;
+  if (m === 0) return `${h}s`;
+  return `${h}s ${m}dk`;
+};
+
+const formatTimeOnly = (isoStr) => {
+  if (!isoStr) return '--:--';
+  return new Date(isoStr).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+};
+
+const formatStripDate = (dateStr) => {
+  const d = new Date(`${dateStr}T12:00:00`);
+  return d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', weekday: 'short' });
 };
 
 export default function App() {
@@ -38,6 +57,16 @@ export default function App() {
   const [hasSearched, setHasSearched] = useState(false);
   const [selectedFlight, setSelectedFlight] = useState(null);
   const [chosenSeat, setChosenSeat] = useState(null);
+
+  // Tarih Şeridi (Daily Prices) State
+  const [dailyPrices, setDailyPrices] = useState([]);
+  const [isDailyLoading, setIsDailyLoading] = useState(false);
+
+  // Sıralama ve Hızlı Filtreler (Tarayıcı içi)
+  const [sortBy, setSortBy] = useState('price'); // 'price' | 'time' | 'duration'
+  const [timeFilter, setTimeFilter] = useState('ALL'); // 'ALL' | '00-06' | '06-12' | '12-18' | '18-24'
+  const [airlineFilter, setAirlineFilter] = useState('ALL'); // 'ALL' | 'TK' | 'PC' | 'VF'
+  const [airportFilter, setAirportFilter] = useState('ALL'); // 'ALL' | 'IST' | 'SAW'
   
   // Yolcu Bilgileri
   const [passengerName, setPassengerName] = useState('');
@@ -76,15 +105,34 @@ export default function App() {
     setDestination(origin);
   };
 
-  const handleSearch = async (e) => {
-    e.preventDefault();
+  const fetchDailyStrip = async (orig, dest, targetDate) => {
+    if (!orig || !dest) {
+      setDailyPrices([]);
+      return;
+    }
+    const prevDate = getLocalDateString(-1, targetDate);
+    const startDate = prevDate < todayStr ? todayStr : prevDate;
+    const daysCount = prevDate < todayStr ? 2 : 3;
+
+    setIsDailyLoading(true);
+    try {
+      const prices = await getDailyPrices(orig, dest, startDate, daysCount);
+      setDailyPrices(prices);
+    } catch {
+      setDailyPrices([]);
+    } finally {
+      setIsDailyLoading(false);
+    }
+  };
+
+  const executeSearch = async (targetDate = departureDate) => {
     setSelectedFlight(null);
     setChosenSeat(null);
     setBookingSummary(null);
     setErrorMessage('');
     setSearchError('');
 
-    if (!departureDate) {
+    if (!targetDate) {
       setSearchError('Lütfen bir gidiş tarihi seçiniz.');
       return;
     }
@@ -96,15 +144,31 @@ export default function App() {
 
     setIsSearching(true);
     try {
-      const flights = await searchFlights(origin || undefined, destination || undefined, departureDate);
+      const flights = await searchFlights(origin || undefined, destination || undefined, targetDate);
       setSearchResults(flights);
       setHasSearched(true);
+      // Filtreleri sıfırla
+      setTimeFilter('ALL');
+      setAirlineFilter('ALL');
+      setAirportFilter('ALL');
+      fetchDailyStrip(origin, destination, targetDate);
     } catch (error) {
       setSearchResults([]);
       setSearchError(getErrorMessage(error, 'Uçuşlar aranırken bir hata oluştu.'));
     } finally {
       setIsSearching(false);
     }
+  };
+
+  const handleSearch = (e) => {
+    e.preventDefault();
+    executeSearch(departureDate);
+  };
+
+  const handleStripDateSelect = (newDate) => {
+    if (newDate < todayStr) return;
+    setDepartureDate(newDate);
+    executeSearch(newDate);
   };
 
   const handleBookingSubmit = (e) => {
@@ -135,6 +199,7 @@ export default function App() {
       docType: docType === 'TC' ? 'T.C. Kimlik No' : 'Pasaport No',
       passengerIdentity,
       flightNumber: selectedFlight.flight_number,
+      airlineName: selectedFlight.airline_name || 'SkyWings',
       origin: `${selectedFlight.departure_city} (${selectedFlight.departure_code})`,
       destination: `${selectedFlight.arrival_city} (${selectedFlight.arrival_code})`,
       departureTime: selectedFlight.departure_time,
@@ -160,6 +225,7 @@ export default function App() {
         pnr: booking.pnr_code,
         status: booking.booking_status,
         passengerName: `${booking.passenger_first_name} ${booking.passenger_last_name}`,
+        airlineName: booking.airline_name,
         flightNumber: booking.flight_number,
         origin: `${booking.departure_city} (${booking.departure_code})`,
         destination: `${booking.arrival_city} (${booking.arrival_code})`,
@@ -208,6 +274,35 @@ export default function App() {
     setAuthError('');
   };
 
+  // Tarayıcı içi sıralama ve filtreleme
+  const filteredAndSortedResults = searchResults
+    .filter((flight) => {
+      // Saat aralığı filtresi
+      if (timeFilter !== 'ALL') {
+        const hour = new Date(flight.departure_time).getHours();
+        if (timeFilter === '00-06' && !(hour >= 0 && hour < 6)) return false;
+        if (timeFilter === '06-12' && !(hour >= 6 && hour < 12)) return false;
+        if (timeFilter === '12-18' && !(hour >= 12 && hour < 18)) return false;
+        if (timeFilter === '18-24' && !(hour >= 18 && hour < 24)) return false;
+      }
+      // Havayolu filtresi
+      if (airlineFilter !== 'ALL') {
+        const code = (flight.airline_code || flight.flight_number?.slice(0, 2) || '').toUpperCase();
+        if (code !== airlineFilter) return false;
+      }
+      // Havalimanı filtresi (IST / SAW)
+      if (airportFilter !== 'ALL') {
+        if (flight.departure_code !== airportFilter && flight.arrival_code !== airportFilter) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'price') return Number(a.base_price) - Number(b.base_price);
+      if (sortBy === 'time') return new Date(a.departure_time) - new Date(b.departure_time);
+      if (sortBy === 'duration') return (a.duration_minutes ?? 999) - (b.duration_minutes ?? 999);
+      return 0;
+    });
+
   // Harita rotalarını /api/routes verisinden hazırlama ve arama sonucuna göre filtreleme/vurgulama
   const isRouteMatched = (route) => {
     if (!hasSearched || (!origin && !destination)) return true;
@@ -226,6 +321,15 @@ export default function App() {
 
   const isFilteredMap = hasSearched && (Boolean(origin) || Boolean(destination));
   const displayedRoutes = isFilteredMap ? routes.filter(isRouteMatched) : routes;
+
+  const prevDayStr = getLocalDateString(-1, departureDate);
+  const nextDayStr = getLocalDateString(1, departureDate);
+
+  const getPriceForDate = (dateStr) => {
+    const item = dailyPrices.find((d) => d.date === dateStr);
+    if (!item || item.min_price == null) return 'Sefer yok';
+    return `${Number(item.min_price).toLocaleString('tr-TR')} TL`;
+  };
 
   return (
     <div style={{ backgroundColor: '#f8fafc', color: '#1e293b', minHeight: '100vh', width: '100%', margin: 0, padding: 0, fontFamily: 'Inter, system-ui, sans-serif' }}>
@@ -732,50 +836,338 @@ export default function App() {
                 {/* UÇUŞ SONUÇLARI */}
                 {hasSearched && !isSearching && (
                   <div style={{ marginBottom: '40px' }}>
-                    <h3 style={{ fontSize: '20px', fontWeight: '700', marginBottom: '20px', color: '#0f172a' }}>Müsait Seferler</h3>
-                    {searchResults.length === 0 ? (
-                      <div style={{ backgroundColor: '#ffffff', padding: '40px', borderRadius: '16px', textAlign: 'center', color: '#64748b', border: '1px solid #e2e8f0', fontWeight: '500' }}>Seçtiğiniz kriterlere uygun uçuş bulunamadı.</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+                      <h3 style={{ fontSize: '20px', fontWeight: '700', margin: 0, color: '#0f172a' }}>
+                        Müsait Seferler ({filteredAndSortedResults.length})
+                      </h3>
+
+                      {/* SIRALAMA DÜĞMELERİ */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#ffffff', padding: '6px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                        <span style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', paddingLeft: '8px' }}>Sırala:</span>
+                        {[
+                          { id: 'price', label: 'En Ucuz' },
+                          { id: 'time', label: 'Kalkış Saati' },
+                          { id: 'duration', label: 'En Kısa Süre' }
+                        ].map(opt => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSortBy(opt.id)}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              border: 'none',
+                              fontSize: '12px',
+                              fontWeight: '700',
+                              cursor: 'pointer',
+                              backgroundColor: sortBy === opt.id ? '#2563eb' : 'transparent',
+                              color: sortBy === opt.id ? '#ffffff' : '#475569'
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* TARİH FİYAT ŞERİDİ (◀ Önceki gün · Seçili gün · Sonraki gün ▶) */}
+                    {origin && destination && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginBottom: '20px' }}>
+                        {/* Önceki Gün */}
+                        <button
+                          type="button"
+                          disabled={prevDayStr < todayStr || isDailyLoading}
+                          onClick={() => handleStripDateSelect(prevDayStr)}
+                          style={{
+                            backgroundColor: '#ffffff',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '14px',
+                            padding: '12px 16px',
+                            cursor: prevDayStr < todayStr ? 'not-allowed' : 'pointer',
+                            opacity: prevDayStr < todayStr ? 0.5 : 1,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            textAlign: 'left'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <ChevronLeft size={18} color="#2563eb" />
+                            <div>
+                              <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '700' }}>Önceki gün</div>
+                              <div style={{ fontSize: '13px', color: '#0f172a', fontWeight: '700' }}>{formatStripDate(prevDayStr)}</div>
+                            </div>
+                          </div>
+                          <span style={{ fontSize: '13px', fontWeight: '800', color: '#2563eb' }}>
+                            {isDailyLoading ? '...' : getPriceForDate(prevDayStr)}
+                          </span>
+                        </button>
+
+                        {/* Seçili Gün */}
+                        <div
+                          style={{
+                            backgroundColor: '#eff6ff',
+                            border: '2px solid #2563eb',
+                            borderRadius: '14px',
+                            padding: '12px 16px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between'
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontSize: '11px', color: '#2563eb', fontWeight: '800' }}>Seçili gün</div>
+                            <div style={{ fontSize: '14px', color: '#0f172a', fontWeight: '800' }}>{formatStripDate(departureDate)}</div>
+                          </div>
+                          <span style={{ fontSize: '14px', fontWeight: '800', color: '#1d4ed8' }}>
+                            {isDailyLoading ? '...' : getPriceForDate(departureDate)}
+                          </span>
+                        </div>
+
+                        {/* Sonraki Gün */}
+                        <button
+                          type="button"
+                          disabled={isDailyLoading}
+                          onClick={() => handleStripDateSelect(nextDayStr)}
+                          style={{
+                            backgroundColor: '#ffffff',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '14px',
+                            padding: '12px 16px',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            textAlign: 'right'
+                          }}
+                        >
+                          <span style={{ fontSize: '13px', fontWeight: '800', color: '#2563eb' }}>
+                            {isDailyLoading ? '...' : getPriceForDate(nextDayStr)}
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <div>
+                              <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '700' }}>Sonraki gün</div>
+                              <div style={{ fontSize: '13px', color: '#0f172a', fontWeight: '700' }}>{formatStripDate(nextDayStr)}</div>
+                            </div>
+                            <ChevronRight size={18} color="#2563eb" />
+                          </div>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* HIZLI FİLTRELER ÇUBUĞU */}
+                    {searchResults.length > 0 && (
+                      <div style={{ backgroundColor: '#ffffff', padding: '14px 20px', borderRadius: '16px', border: '1px solid #e2e8f0', marginBottom: '20px', display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '800', color: '#475569' }}>
+                          <SlidersHorizontal size={14} color="#2563eb" /> Filtreler:
+                        </div>
+
+                        {/* Saat Aralığı */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>Saat:</span>
+                          {[
+                            { id: 'ALL', label: 'Tümü' },
+                            { id: '00-06', label: '00–06' },
+                            { id: '06-12', label: '06–12' },
+                            { id: '12-18', label: '12–18' },
+                            { id: '18-24', label: '18–24' }
+                          ].map(t => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => setTimeFilter(t.id)}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: '8px',
+                                border: timeFilter === t.id ? '1px solid #2563eb' : '1px solid #e2e8f0',
+                                backgroundColor: timeFilter === t.id ? '#eff6ff' : '#f8fafc',
+                                color: timeFilter === t.id ? '#2563eb' : '#475569',
+                                fontSize: '12px',
+                                fontWeight: '600',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Havayolu */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>Havayolu:</span>
+                          {[
+                            { id: 'ALL', label: 'Tümü' },
+                            { id: 'TK', label: 'THY' },
+                            { id: 'PC', label: 'Pegasus' },
+                            { id: 'VF', label: 'AJet' }
+                          ].map(a => (
+                            <button
+                              key={a.id}
+                              type="button"
+                              onClick={() => setAirlineFilter(a.id)}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: '8px',
+                                border: airlineFilter === a.id ? '1px solid #2563eb' : '1px solid #e2e8f0',
+                                backgroundColor: airlineFilter === a.id ? '#eff6ff' : '#f8fafc',
+                                color: airlineFilter === a.id ? '#2563eb' : '#475569',
+                                fontSize: '12px',
+                                fontWeight: '600',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {a.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Havalimanı (IST / SAW) */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>İstanbul Havalimanı:</span>
+                          {[
+                            { id: 'ALL', label: 'Tümü' },
+                            { id: 'IST', label: 'IST' },
+                            { id: 'SAW', label: 'SAW' }
+                          ].map(ap => (
+                            <button
+                              key={ap.id}
+                              type="button"
+                              onClick={() => setAirportFilter(ap.id)}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: '8px',
+                                border: airportFilter === ap.id ? '1px solid #2563eb' : '1px solid #e2e8f0',
+                                backgroundColor: airportFilter === ap.id ? '#eff6ff' : '#f8fafc',
+                                color: airportFilter === ap.id ? '#2563eb' : '#475569',
+                                fontSize: '12px',
+                                fontWeight: '600',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {ap.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* OBİLET TARZI UÇUŞ SONUÇ KARTLARI */}
+                    {filteredAndSortedResults.length === 0 ? (
+                      <div style={{ backgroundColor: '#ffffff', padding: '40px', borderRadius: '16px', textAlign: 'center', color: '#64748b', border: '1px solid #e2e8f0', fontWeight: '500' }}>
+                        Seçtiğiniz kriterlere veya filtrelere uygun uçuş bulunamadı.
+                      </div>
                     ) : (
-                      <div style={{ display: 'grid', gap: '20px' }}>
-                        {searchResults.map(flight => {
+                      <div style={{ display: 'grid', gap: '16px' }}>
+                        {filteredAndSortedResults.map(flight => {
                           const isSelected = selectedFlight?.flight_id === flight.flight_id;
                           const statusBadge = STATUS_LABELS[flight.status] || STATUS_LABELS.SCHEDULED;
                           const isCancelled = flight.status === 'CANCELLED';
+                          const isFull = !isCancelled && flight.available_seats === 0;
+                          const isDisabled = isCancelled || isFull;
+                          const isLowSeats = !isCancelled && flight.available_seats >= 1 && flight.available_seats <= 5;
 
                           return (
-                            <div key={flight.flight_id} style={{ backgroundColor: '#ffffff', padding: '28px', borderRadius: '20px', border: isSelected ? '2px solid #2563eb' : '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.03)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '24px' }}>
-                              <div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '10px', flexWrap: 'wrap' }}>
-                                  <span style={{ backgroundColor: '#eff6ff', color: '#2563eb', padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: '700' }}>{flight.flight_number}</span>
-                                  <span style={{ backgroundColor: statusBadge.bg, color: statusBadge.color, padding: '5px 10px', borderRadius: '8px', fontSize: '12px', fontWeight: '700' }}>
+                            <div
+                              key={flight.flight_id}
+                              style={{
+                                backgroundColor: '#ffffff',
+                                padding: '24px 28px',
+                                borderRadius: '20px',
+                                border: isSelected ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                                boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: '20px',
+                                opacity: isDisabled ? 0.75 : 1
+                              }}
+                            >
+                              {/* Sol: Havayolu + Uçuş Kodu + Durum */}
+                              <div style={{ minWidth: '190px' }}>
+                                <div style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a', marginBottom: '6px' }}>
+                                  {flight.airline_name || 'SkyWings'}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                  <span style={{ backgroundColor: '#eff6ff', color: '#2563eb', padding: '4px 10px', borderRadius: '8px', fontSize: '12px', fontWeight: '700' }}>
+                                    {flight.flight_number}
+                                  </span>
+                                  <span style={{ backgroundColor: statusBadge.bg, color: statusBadge.color, padding: '4px 10px', borderRadius: '8px', fontSize: '12px', fontWeight: '700' }}>
                                     {statusBadge.text}
                                   </span>
-                                  <span style={{ fontSize: '14px', color: '#64748b', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                    <Calendar size={16} /> {new Date(flight.departure_time).toLocaleString('tr-TR')}
-                                  </span>
-                                </div>
-                                <div style={{ fontSize: '20px', fontWeight: '700', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                  {flight.departure_city} ({flight.departure_code}) <Plane size={20} color="#94a3b8" /> {flight.arrival_city} ({flight.arrival_code})
-                                </div>
-                                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
-                                  {flight.departure_airport} ➔ {flight.arrival_airport} • <strong>{flight.available_seats}</strong> boş koltuk
                                 </div>
                               </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '28px' }}>
-                                <div style={{ textAlign: 'right' }}>
-                                  <span style={{ fontSize: '24px', fontWeight: '800', color: '#0f172a' }}>{flight.base_price} TL</span>
-                                  <small style={{ display: 'block', color: '#64748b', fontSize: '12px', fontWeight: '600' }}>Tek Yön (Başlangıç)</small>
+
+                              {/* Orta: Kalkış – Süre – Varış */}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flex: 1, justifyContent: 'center', minWidth: '260px' }}>
+                                <div style={{ textAlign: 'center' }}>
+                                  <div style={{ fontSize: '22px', fontWeight: '800', color: '#0f172a' }}>{formatTimeOnly(flight.departure_time)}</div>
+                                  <div style={{ fontSize: '13px', fontWeight: '700', color: '#475569' }}>{flight.departure_code}</div>
+                                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>{flight.departure_city}</div>
                                 </div>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: '110px' }}>
+                                  <span style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '4px' }}>
+                                    <Clock size={13} /> {formatDuration(flight.duration_minutes)}
+                                  </span>
+                                  <div style={{ width: '100%', height: '2px', backgroundColor: '#cbd5e1', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                    <Plane size={14} color="#2563eb" style={{ backgroundColor: '#ffffff', padding: '0 4px' }} />
+                                  </div>
+                                  <span style={{ fontSize: '11px', color: '#10b981', fontWeight: '700', marginTop: '4px' }}>Direkt</span>
+                                </div>
+
+                                <div style={{ textAlign: 'center' }}>
+                                  <div style={{ fontSize: '22px', fontWeight: '800', color: '#0f172a' }}>{formatTimeOnly(flight.arrival_time)}</div>
+                                  <div style={{ fontSize: '13px', fontWeight: '700', color: '#475569' }}>{flight.arrival_code}</div>
+                                  <div style={{ fontSize: '11px', color: '#94a3b8' }}>{flight.arrival_city}</div>
+                                </div>
+                              </div>
+
+                              {/* Sağ: Bagaj + Koltuk Uyarısı + Fiyat + Buton */}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                                  <span style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', padding: '5px 10px', borderRadius: '8px', fontSize: '12px', fontWeight: '700', color: '#334155', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                    🧳 {flight.checked_baggage_kg ?? 15} kg
+                                  </span>
+                                  {isLowSeats && (
+                                    <span style={{ backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: '800' }}>
+                                      Son {flight.available_seats} koltuk!
+                                    </span>
+                                  )}
+                                  {isFull && (
+                                    <span style={{ backgroundColor: '#f1f5f9', color: '#64748b', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: '800' }}>
+                                      Dolu
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div style={{ textAlign: 'right', minWidth: '100px' }}>
+                                  <span style={{ fontSize: '24px', fontWeight: '800', color: '#0f172a' }}>
+                                    {Number(flight.base_price).toLocaleString('tr-TR')} TL
+                                  </span>
+                                  <small style={{ display: 'block', color: '#64748b', fontSize: '11px', fontWeight: '600' }}>Tek Yön</small>
+                                </div>
+
                                 <button 
-                                  disabled={isCancelled}
+                                  disabled={isDisabled}
                                   onClick={() => {
                                     setSelectedFlight(flight);
                                     setChosenSeat(null);
                                     setErrorMessage('');
                                   }}
-                                  style={{ backgroundColor: isCancelled ? '#94a3b8' : (isSelected ? '#1d4ed8' : '#2563eb'), color: 'white', border: 'none', padding: '14px 28px', borderRadius: '12px', fontWeight: '600', cursor: isCancelled ? 'not-allowed' : 'pointer' }}
+                                  style={{
+                                    backgroundColor: isDisabled ? '#94a3b8' : (isSelected ? '#1d4ed8' : '#2563eb'),
+                                    color: 'white',
+                                    border: 'none',
+                                    padding: '14px 24px',
+                                    borderRadius: '12px',
+                                    fontWeight: '700',
+                                    fontSize: '14px',
+                                    cursor: isDisabled ? 'not-allowed' : 'pointer',
+                                    minWidth: '125px'
+                                  }}
                                 >
-                                  {isCancelled ? 'İptal Edildi' : (isSelected ? 'Seçildi' : 'Koltuk Seç')}
+                                  {isCancelled ? 'İptal' : isFull ? 'Dolu' : isSelected ? 'Seçildi' : 'Koltuk Seç'}
                                 </button>
                               </div>
                             </div>
@@ -1017,7 +1409,7 @@ export default function App() {
                     </span>
                   </p>
                   <p style={{ margin: 0 }}><strong>Yolcu Ad Soyad:</strong> {pnrResult.passengerName}</p>
-                  <p style={{ margin: 0 }}><strong>Uçuş Seferi:</strong> {pnrResult.flightNumber} ({pnrResult.origin} ➔ {pnrResult.destination})</p>
+                  <p style={{ margin: 0 }}><strong>Havayolu & Sefer:</strong> {pnrResult.airlineName ? `${pnrResult.airlineName} · ` : ''}{pnrResult.flightNumber} ({pnrResult.origin} ➔ {pnrResult.destination})</p>
                   <p style={{ margin: 0 }}><strong>Kalkış:</strong> {new Date(pnrResult.departureTime).toLocaleString('tr-TR')}</p>
                   <p style={{ margin: 0 }}><strong>Koltuk Numarası:</strong> <span style={{ color: '#10b981', fontWeight: '700' }}>{pnrResult.seat}</span></p>
                   <p style={{ margin: 0 }}><strong>Tutar:</strong> {pnrResult.price.toLocaleString('tr-TR', { minimumFractionDigits: 2 })} TL</p>
