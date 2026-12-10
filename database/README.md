@@ -367,3 +367,4 @@ ORDER BY v.departure_time;
 | 08.12.2026 | `seed.sql`: uçuş tarihleri sabit değil, çalıştırıldığı günden 7–9 gün sonrasına kurulur |
 | 08.12.2026 | `airlines` tablosu ve `flights.airline_id`; view'a havayolu, bagaj ve `duration_minutes` eklendi. `seed.sql`: 20 havalimanı, 3 havayolu, haftalık tarifenin 30 güne uygulanması (~1.850 uçuş). Id'si 1–10 olan sabit örnek uçuşlar korundu |
 | 08.12.2026 | Süresi dolmuş kilitleri temizleyen görev için kısmi indeks: `idx_flight_seats_locked` (yalnızca `LOCKED` koltuklar) |
+| 10.12.2026 | `seed.sql`: 11.08.2024'te kapanan Adana Şakirpaşa (ADA) yerine Çukurova Uluslararası Havalimanı (COV) kullanılıyor; Adana uçuşları COV'a taşındı |

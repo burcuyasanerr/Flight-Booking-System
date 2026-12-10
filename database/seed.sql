@@ -12,7 +12,7 @@ INSERT INTO airports (iata_code, name, city, country, latitude, longitude) VALUE
 ('TZX', 'Trabzon Havalimanı',           'Trabzon',   'Türkiye', 40.995278, 39.789722),
 ('DLM', 'Dalaman Havalimanı',           'Muğla',     'Türkiye', 36.713056, 28.792500),
 ('GZT', 'Gaziantep Havalimanı',         'Gaziantep', 'Türkiye', 36.947222, 37.478889),
-('ADA', 'Adana Şakirpaşa Havalimanı',   'Adana',     'Türkiye', 36.982222, 35.280278),
+('COV', 'Çukurova Uluslararası Havalimanı', 'Adana',     'Türkiye', 36.896944, 35.067500),
 ('BJV', 'Milas-Bodrum Havalimanı',      'Muğla',     'Türkiye', 37.250556, 27.664167),
 ('ASR', 'Kayseri Erkilet Havalimanı',   'Kayseri',   'Türkiye', 38.770389, 35.495428),
 ('DIY', 'Diyarbakır Havalimanı',        'Diyarbakır','Türkiye', 37.893897, 40.201019),
@@ -53,7 +53,7 @@ FROM (VALUES
     ('TK-2410', 'IST', 'AYT', 7, '12:15', '13:40', 1800.00),
     ('TK-2830', 'ESB', 'TZX', 8, '09:00', '10:25', 1550.00),
     ('PC-2012', 'ADB', 'AYT', 8, '14:30', '15:35', 1350.00),
-    ('TK-2470', 'IST', 'ADA', 8, '07:45', '09:25', 1700.00),
+    ('TK-2470', 'IST', 'COV', 8, '07:45', '09:25', 1700.00),
     ('PC-2471', 'SAW', 'GZT', 8, '16:20', '18:05', 1600.00),
     ('TK-2560', 'IST', 'DLM', 9, '13:10', '14:25', 1400.00)
 ) AS v(flight_number, dep_code, arr_code, day_offset, dep, arr, price)
@@ -124,11 +124,11 @@ INSERT INTO flight_schedule VALUES
 ('TK-2831', 'TZX', 'ESB', '11:15',  85, 1550, '246'),
 ('PC-2200', 'ADB', 'TZX', '07:30', 125, 1800, '57'),
 ('PC-2201', 'TZX', 'ADB', '10:45', 125, 1800, '57'),
--- Adana / Hatay
-('TK-2470', 'IST', 'ADA', '07:45', 100, 1700, '1234567'),
-('TK-2471', 'ADA', 'IST', '10:45', 100, 1700, '1234567'),
-('PC-2475', 'SAW', 'ADA', '18:45',  95, 1450, '1234567'),
-('PC-2476', 'ADA', 'SAW', '21:40',  95, 1450, '1234567'),
+-- Adana (Çukurova, COV) / Hatay
+('TK-2470', 'IST', 'COV', '07:45', 100, 1700, '1234567'),
+('TK-2471', 'COV', 'IST', '10:45', 100, 1700, '1234567'),
+('PC-2475', 'SAW', 'COV', '18:45',  95, 1450, '1234567'),
+('PC-2476', 'COV', 'SAW', '21:40',  95, 1450, '1234567'),
 ('TK-2870', 'IST', 'HTY', '08:15', 100, 1700, '246'),
 ('TK-2871', 'HTY', 'IST', '11:15', 105, 1700, '246'),
 ('PC-2875', 'SAW', 'HTY', '17:30', 100, 1500, '157'),

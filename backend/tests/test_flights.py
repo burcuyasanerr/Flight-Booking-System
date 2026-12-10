@@ -27,6 +27,17 @@ def test_airports(client):
     assert ist["latitude"] == 41.275278 and ist["longitude"] == 28.751944
 
 
+def test_adana_uses_cukurova_airport(client):
+    """Adana Şakirpaşa (ADA) 11.08.2024'te kapandı; uçuşlar Çukurova'ya (COV) taşındı."""
+    codes = {a["iata_code"]: a for a in client.get("/api/airports").json()}
+    assert "ADA" not in codes
+    assert codes["COV"]["city"] == "Adana"
+    assert codes["COV"]["name"] == "Çukurova Uluslararası Havalimanı"
+
+    flights = client.get("/api/flights", params={"from_city": "İstanbul", "to_city": "Adana", "date": DAY2}).json()
+    assert flights and all(f["arrival_code"] == "COV" for f in flights)
+
+
 def test_search_flights_by_route_and_date(client):
     response = client.get("/api/flights", params={"from": "IST", "to": "ESB", "date": DAY1})
     assert response.status_code == 200
