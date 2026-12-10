@@ -45,9 +45,9 @@ flowchart LR
 
 Veritabanı PostgreSQL 17 üzerinde `Europe/Istanbul` saat dilimine sabitlenmiştir ve 6 tablo + 1 view içerir:
 
-- `airports`: 20 havalimanı (`iata_code`, `city`, `latitude`, `longitude`).
+- `airports`: 20 havalimanı (`iata_code`, `city`, `latitude`, `longitude`). 2024'te kapanan Adana Şakirpaşa (ADA) yerine Çukurova Uluslararası Havalimanı (COV) kullanılıyor ve 20 havalimanının hepsi güncel ve açık; beşinin adı resmî hâline getirildi (İstanbul Sabiha Gökçen, Ankara Esenboğa, İzmir Adnan Menderes, Malatya Erhaç, Nevşehir Kapadokya).
 - `airlines`: 3 havayolu (`TK`, `PC`, `VF`), uçak altı ve kabin bagajı hakları.
-- `flights`: Haftalık tarifenin 30 güne uygulanmasıyla ~1.850 uçuş ve 1–10 numaralı sabit test uçuşları.
+- `flights`: Haftalık tarifenin 30 güne uygulanmasıyla ~1.860 uçuş ve 1–10 numaralı sabit test uçuşları.
 - `flight_seats`: Her uçuşta 36 koltuk (1–2. sıra Business `×1.50`, 3–6. sıra Economy), `status` (`AVAILABLE`/`LOCKED`/`BOOKED`), `locked_by_session`, `locked_until`, `version` ve `idx_flight_seats_locked` kısmi indeksi.
 - `users`: Kayıtlı kullanıcılar (`bcrypt` şifre özeti, `USER`/`ADMIN` rolü).
 - `bookings`: `pnr_code` (`UNIQUE`), `uq_active_booking_per_seat` kısmi tekil indeksi (iptal edilen koltuk tekrar satılabilir), `fk_booking_seat_flight` bileşik yabancı anahtarı, yolcu bilgileri ve sunucuda hesaplanan `total_price`.
