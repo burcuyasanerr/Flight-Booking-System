@@ -153,6 +153,56 @@ def cmd_simulate(seat_id: int, users: int, pessimistic: bool, keep_winner_lock: 
     print("=" * 65)
 
 
+def cmd_simulate_multi(users: int, pessimistic: bool, flight_count: int = 5, keep_winner_lock: bool = False):
+    """Farklı uçuşlardaki koltuklara aynı anda istek atan yük testi senaryosu"""
+    print_banner()
+    lock_mgr = SeatLockManager()
+
+    # 1..flight_count arası uçuşların her birinden ilk AVAILABLE koltuğu seç
+    target_seats = []
+    for fid in range(1, flight_count + 1):
+        seats = lock_mgr.get_flight_seats(fid)
+        avail = next((s for s in seats if s.effective_status.value == "AVAILABLE"), None)
+        if avail:
+            target_seats.append(avail)
+
+    if not target_seats:
+        print("[HATA] Çoklu uçuş simülasyonu için boş koltuk bulunamadı!")
+        return
+
+    seat_ids = [s.id for s in target_seats]
+    mode_name = "Pessimistic (FOR UPDATE)" if pessimistic else "Optimistic (Version Sayacı)"
+    print("[*] ÇOKLU UÇUŞ EŞZAMANLILIK YÜK TESTİ BAŞLATILIYOR")
+    print(f"    - Hedef Uçuş / Koltuk Sayısı: {len(seat_ids)} adet ({seat_ids})")
+    print(f"    - Eşzamanlı Kullanıcı Sayısı: {users}")
+    print(f"    - Kilitleme Stratejisi: {mode_name}")
+    print("-" * 65)
+
+    sim = ConcurrencySimulator(lock_mgr)
+    report = sim.run_multi_flight_lock_test(
+        seat_ids=seat_ids,
+        concurrent_users=users,
+        use_pessimistic=pessimistic,
+    )
+
+    print(f"\n[+] ÇOKLU UÇUŞ SİMÜLASYONU TAMAMLANDI! ({report.duration_ms:.2f} ms)")
+    print(f"    - Toplam İstek: {report.total_attempts}")
+    print(f"    - Başarılı Kilit: {report.successful_locks} adet (Maksimum beklenen: {len(seat_ids)})")
+    print(f"    - Engellenen / Çakışan: {report.failed_locks} adet")
+    print(f"    - Hatalar (PoolError vb.): {report.errors} adet")
+    print(f"    - Koltuk Başına Başarılar: {report.per_seat_successes}")
+
+    if not keep_winner_lock:
+        cleaned = 0
+        for r in report.results:
+            if r.success:
+                lock_mgr.release_seat_lock(r.seat_id, r.session_id)
+                cleaned += 1
+        print(f"[*] Test sonrası temizlik: {cleaned} adet kazanan kilidi serbest bırakıldı.")
+
+    print("=" * 65)
+
+
 def cmd_cleanup():
     print_banner()
     lock_mgr = SeatLockManager()
@@ -177,6 +227,8 @@ def main():
     parser.add_argument("--session", type=str, default="cli_user_session", help="Kilit işlemi için oturum kimliği.")
     parser.add_argument("--minutes", type=int, default=10, help="Kilit süresi (dakika).")
     parser.add_argument("--simulate", action="store_true", help="Eşzamanlı yarış simülasyonunu çalıştırır.")
+    parser.add_argument("--multi-flight", action="store_true", help="Farklı uçuşlardaki koltuklara aynı anda istek atar.")
+    parser.add_argument("--flights", type=int, default=5, help="Çoklu uçuş simülasyonunda kullanılacak uçuş sayısı.")
     parser.add_argument("--users", type=int, default=10, help="Simülasyonda yarışacak eşzamanlı kullanıcı sayısı.")
     parser.add_argument("--pessimistic", action="store_true", help="Pessimistic locking modunu kullanır.")
     parser.add_argument("--keep-winner-lock", action="store_true", help="Simülasyon kazananının kilidini serbest bırakmaz.")
@@ -202,6 +254,10 @@ def main():
 
     if args.simulate:
         cmd_simulate(args.seat, args.users, args.pessimistic, args.keep_winner_lock)
+        return
+
+    if args.multi_flight:
+        cmd_simulate_multi(args.users, args.pessimistic, args.flights, args.keep_winner_lock)
         return
 
     if args.cleanup:

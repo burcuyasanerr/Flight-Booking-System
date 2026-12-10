@@ -2,7 +2,7 @@ import logging
 import math
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import Response
 
 from backend.auth import USER_SESSION_PREFIX, get_current_user, user_lock_session
@@ -10,6 +10,7 @@ from backend.config import settings
 from backend.errors import api_error
 from backend.schemas import Booking, BookingCreate, ErrorResponse, User
 from backend.services import db_manager, lock_manager, pnr_attempt_limiter
+from ticket_pdf.email_sender import send_ticket_email_background
 from ticket_pdf.models import tr_upper
 from ticket_pdf.service import TicketService
 
@@ -133,11 +134,18 @@ def _booking_conflict(seat_id: int, owner: str):
     summary="Bileti satın al, PNR üret 🔒",
     responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
-def create_booking(body: BookingCreate, user: User = Depends(get_current_user)):
+def create_booking(
+    body: BookingCreate,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+):
     """
     Önceden kilitlenmiş koltuğu satın alır. Fiyat (`base_price × price_multiplier`) ve PNR
     sunucuda, tek bir transaction içinde hesaplanır. Cevaptaki `pdf_url` ile bilet
     hemen indirilebilir.
+
+    `.env`'de `SMTP_ENABLED=true` ise bilet PDF'i cevap döndükten sonra arka planda
+    `passenger_email` adresine gönderilir. E-posta gönderilemese de bilet geçerli kalır.
 
     Koltuk giriş yapıldıktan sonra kilitlendiyse yalnızca `seat_id` yeterlidir. Giriş
     yapılmadan önce kilitlendiyse o kilidin `session_id` değeri de gönderilmelidir.
@@ -174,7 +182,17 @@ def create_booking(body: BookingCreate, user: User = Depends(get_current_user)):
         logger.error("Bilet oluşturulamadı (koltuk %s): %s %s", body.seat_id, result.error_code, result.message)
         raise api_error(500, "BOOKING_FAILED", "Bilet oluşturulamadı, lütfen tekrar deneyiniz.")
 
+    # Cevap kullanıcıya gittikten sonra çalışır; satın almayı yavaşlatmaz
+    background_tasks.add_task(_email_ticket, result.pnr_code, body.passenger_email)
     return _booking_by_pnr(result.pnr_code)
+
+
+def _email_ticket(pnr_code: str, recipient_email: str) -> None:
+    """Bilet PDF'ini e-postayla gönderir (SMTP kapalıysa atlanır). Hiçbir hata dışarı taşmaz."""
+    try:
+        send_ticket_email_background(pnr_code=pnr_code, recipient_email=recipient_email, db_manager=db_manager)
+    except Exception:
+        logger.exception("Bilet e-postası gönderilemedi (PNR %s); bilet geçerli.", pnr_code)
 
 
 # --- Biletlerim --------------------------------------------------------------
