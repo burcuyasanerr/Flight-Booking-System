@@ -68,7 +68,8 @@ Flight-Booking-System/
 ├── backend/        # Sunucu tarafı ve API servisleri
 ├── frontend/       # Kullanıcı arayüzü ve harita üzerinde uçuş güzergâhı görselleştirme
 ├── concurrency/    # Aktif koltuk seçiminde eşzamanlılık (concurrency) çakışma yönetimi
-└── ticket_pdf/     # PNR kodu üretimi ve bilet PDF çıktısı oluşturma
+├── ticket_pdf/     # PNR kodu üretimi ve bilet PDF çıktısı oluşturma
+└── docs/rapor/     # Proje raporu ve test dokümantasyonu
 ```
 
 ---
@@ -187,7 +188,7 @@ Tarayıcıda http://localhost:5173 adresini aç. Veriler backend'den (`http://lo
 | 👤 Kullanıcı | `ahmet.yilmaz@example.com` / `Test1234!` |
 | 🛠️ Yönetici | `admin@team19.com` / `Admin1234!` |
 | 🎫 Test bileti | PNR **`TK19AB`** · TK-2101 · İstanbul → Ankara · Koltuk 1A · 2175,00 TL |
-| 🛫 Havalimanları | 20 adet: IST, SAW, ESB, ADB, AYT, TZX, DLM, GZT, ADA, BJV, ASR, DIY, ERZ, VAN, SZF, KYA, MLX, HTY, NAV, EZS |
+| 🛫 Havalimanları | 20 adet: IST, SAW, ESB, ADB, AYT, TZX, DLM, GZT, COV, BJV, ASR, DIY, ERZ, VAN, SZF, KYA, MLX, HTY, NAV, EZS |
 | 🏢 Havayolları | 3 adet: Türk Hava Yolları (TK), Pegasus (PC), AJet (VF) |
 | 📅 Uçuşlar | Haftalık tarife (86 sefer, 76 rota), `seed.sql`'in çalıştırıldığı günden itibaren **30 gün** boyunca her güne uygulanır: günde 54–74, toplam ~1.850 uçuş |
 | 💺 Koltuklar | Her uçuşta 36 (1–2. sıra Business ×1.5, 3–6. sıra Economy) |
@@ -258,6 +259,22 @@ erDiagram
 | `GET` | `/api/bookings/pnr/:pnr?last_name=` | PNR + soyad ile bilet sorgula | ✅ |
 | `GET` | `/api/bookings/pnr/:pnr/pdf?last_name=` | Bilet PDF'ini indir | ✅ |
 | `PATCH` | `/api/bookings/pnr/:pnr/cancel` 🔒 | Bileti iptal et | ✅ |
+
+---
+
+## 🧪 Testler ve Proje Raporu
+
+Tüm test paketleri geçici `flight_booking_test` veritabanı kurup siler; asıl `flight_booking` veritabanına dokunulmaz:
+
+```bash
+python -m unittest discover -s ticket_pdf/tests -v
+python -m unittest discover -s concurrency/tests -v
+python -m pytest backend/tests -v
+```
+
+- Yük testi ve eşzamanlılık metrikleri: **[concurrency/README.md](concurrency/README.md)**
+- PNR & PDF dokümantasyonu: **[ticket_pdf/README.md](ticket_pdf/README.md)**
+- Proje raporu: **[docs/rapor/proje-raporu.md](docs/rapor/proje-raporu.md)**
 
 ---
 
