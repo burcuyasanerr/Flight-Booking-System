@@ -13,6 +13,7 @@ import {
   getRoutes,
   getSessionId,
   getTicketPdfUrl,
+  lockSeat,
   loginUser,
   registerUser,
   releaseSeat,
@@ -436,6 +437,7 @@ export default function App() {
 
     setPendingOrder({
       seatId: chosenSeat.id,
+      seatVersion: chosenSeat.version,
       lockedUntil: chosenSeat.lockedUntil || chosenSeat.locked_until,
       passengerFirstName: firstTrimmed,
       passengerLastName: lastTrimmed,
@@ -478,16 +480,28 @@ export default function App() {
       throw new Error('Ödeme için giriş yapmanız gerekiyor.');
     }
 
+    const payload = {
+      seat_id: pendingOrder.seatId,
+      session_id: getSessionId(),
+      passenger_first_name: pendingOrder.passengerFirstName,
+      passenger_last_name: pendingOrder.passengerLastName,
+      passenger_identity_number: pendingOrder.passengerIdentity,
+      passenger_email: pendingOrder.passengerEmail,
+      passenger_phone: pendingOrder.passengerPhone,
+    };
+
     try {
-      const booking = await createBooking({
-        seat_id: pendingOrder.seatId,
-        session_id: getSessionId(),
-        passenger_first_name: pendingOrder.passengerFirstName,
-        passenger_last_name: pendingOrder.passengerLastName,
-        passenger_identity_number: pendingOrder.passengerIdentity,
-        passenger_email: pendingOrder.passengerEmail,
-        passenger_phone: pendingOrder.passengerPhone,
-      });
+      let booking;
+      try {
+        booking = await createBooking(payload);
+      } catch (firstErr) {
+        if (firstErr?.response?.status === 409) {
+          await lockSeat(pendingOrder.seatId, pendingOrder.seatVersion);
+          booking = await createBooking(payload);
+        } else {
+          throw firstErr;
+        }
+      }
 
       const confirmedSummary = {
         ...pendingOrder,
@@ -503,14 +517,7 @@ export default function App() {
       window.scrollTo({ top: 180, behavior: 'smooth' });
     } catch (error) {
       const msg = getErrorMessage(error, 'Bilet satın alınırken bir hata oluştu.');
-      if (error?.response?.status === 409) {
-        setPendingOrder(null);
-        setChosenSeat(null);
-        setErrorMessage(`${msg} Lütfen yeniden koltuk seçiniz.`);
-        setTimeout(() => {
-          seatSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 120);
-      }
+      setErrorMessage(msg);
       throw new Error(msg, { cause: error });
     }
   };
@@ -993,7 +1000,7 @@ export default function App() {
 
           <main style={{ maxWidth: '1240px', margin: '-96px auto 60px auto', padding: '0 24px', position: 'relative', zIndex: 10 }}>
             {/* TERMAL MAKBUZ ÖDEME ADIMI */}
-            {pendingOrder ? (
+            {pendingOrder && (
               <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.08)', padding: '36px', border: '1px solid #e2e8f0', maxWidth: '860px', margin: '0 auto' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '28px', flexWrap: 'wrap', gap: '12px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -1085,7 +1092,9 @@ export default function App() {
                   successMessage="Ödeme onaylandı! Bilet özetiniz hazırlanıyor..."
                 />
               </div>
-            ) : bookingSummary ? (
+            )}
+
+            {!pendingOrder && bookingSummary && (
               /* ONAYLANMIŞ REZERVASYON ÖZETİ */
               <div style={{ backgroundColor: '#ffffff', borderRadius: '24px', boxShadow: '0 20px 40px rgba(0,0,0,0.08)', overflow: 'hidden', border: '1px solid #e2e8f0', maxWidth: '820px', margin: '0 auto' }}>
                 <div style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)', color: 'white', padding: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
@@ -1161,8 +1170,9 @@ export default function App() {
                   </div>
                 </div>
               </div>
-            ) : (
-              <>
+            )}
+
+            <div style={{ display: pendingOrder || bookingSummary ? 'none' : 'block' }}>
                 {/* UÇUŞ ARAMA BARI */}
                 <div style={{ 
                   backgroundColor: 'rgba(255, 255, 255, 0.98)', 
@@ -1323,7 +1333,7 @@ export default function App() {
                   </form>
                 </div>
 
-                <ErrorBanner message={searchError || loadError} />
+                <ErrorBanner message={errorMessage || searchError || loadError} />
                 {isInitialLoading && <LoadingSpinner text="Havalimanları ve uçuş ağı yükleniyor..." />}
                 {isSearching && <LoadingSpinner text="Uygun seferler aranıyor..." />}
 
@@ -1699,7 +1709,7 @@ export default function App() {
                       key={selectedFlight.flight_id}
                       flight={selectedFlight} 
                       onSeatSelect={handleSeatChosen}
-                      keepLockOnUnmount={Boolean(pendingOrder)}
+                      keepLockOnUnmount={true}
                     />
 
                     {chosenSeat && (
@@ -1935,8 +1945,7 @@ export default function App() {
                     </MapContainer>
                   </div>
                 </div>
-              </>
-            )}
+            </div>
           </main>
         </>
       )}
