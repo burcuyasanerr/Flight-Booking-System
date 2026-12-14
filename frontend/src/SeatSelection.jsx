@@ -2,26 +2,72 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plane, Sparkles, Clock, ShieldCheck, CheckCircle2, Info, AlertCircle, Loader2, X } from 'lucide-react';
 import { getErrorMessage, getSeatsByFlightId, lockSeat, releaseSeat } from './api';
 
-const LOCK_DURATION_SECONDS = 10 * 60; // 10 dakika
+const calcRemainingSeconds = (lockedUntilIso) => {
+  if (!lockedUntilIso) return 0;
+  const diff = Math.floor((new Date(lockedUntilIso).getTime() - Date.now()) / 1000);
+  return diff > 0 ? diff : 0;
+};
 
-export default function SeatSelection({ flight, onSeatSelect }) {
+const calcSeatPrice = (basePrice, seat) => {
+  const multiplier = Number(seat?.price_multiplier ?? 1);
+  return Number((Number(basePrice) * multiplier).toFixed(2));
+};
+
+export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount = false }) {
   const [seats, setSeats] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedSeatId, setSelectedSeatId] = useState(null);
   const [lockingSeatId, setLockingSeatId] = useState(null);
+  const [lockedUntil, setLockedUntil] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
+
   const lockedSeatIdRef = useRef(null);
+  const keepLockRef = useRef(keepLockOnUnmount);
+
+  useEffect(() => {
+    keepLockRef.current = keepLockOnUnmount;
+  }, [keepLockOnUnmount]);
+
+  const syncMyLockedSeat = (seatList) => {
+    const mySeat = seatList.find((s) => s.locked_by_me);
+    if (mySeat) {
+      const rem = calcRemainingSeconds(mySeat.locked_until);
+      if (rem > 0) {
+        lockedSeatIdRef.current = mySeat.id;
+        setSelectedSeatId(mySeat.id);
+        setLockedUntil(mySeat.locked_until);
+        setSecondsLeft(rem);
+        onSeatSelect({
+          ...mySeat,
+          lockedUntil: mySeat.locked_until,
+          calculatedPrice: calcSeatPrice(flight.base_price, mySeat),
+        });
+        return;
+      }
+    }
+    if (lockedSeatIdRef.current && !mySeat) {
+      lockedSeatIdRef.current = null;
+      setSelectedSeatId(null);
+      setLockedUntil(null);
+      setSecondsLeft(0);
+      onSeatSelect(null);
+    }
+  };
 
   const loadSeats = async (silent = false) => {
     if (!flight?.flight_id) return;
     if (!silent) setLoading(true);
     try {
       const data = await getSeatsByFlightId(flight.flight_id);
-      setSeats(Array.isArray(data) ? data : []);
+      const list = Array.isArray(data) ? data : [];
+      setSeats(list);
       setError('');
+      syncMyLockedSeat(list);
     } catch (err) {
-      setError(getErrorMessage(err, 'Koltuk haritası yüklenemedi.'));
+      if (!silent) {
+        setError(getErrorMessage(err, 'Koltuk haritası yüklenemedi.'));
+      }
     } finally {
       if (!silent) setLoading(false);
     }
@@ -34,10 +80,11 @@ export default function SeatSelection({ flight, onSeatSelect }) {
       setLoading(true);
       try {
         const data = await getSeatsByFlightId(flight.flight_id);
-        if (active) {
-          setSeats(Array.isArray(data) ? data : []);
-          setError('');
-        }
+        if (!active) return;
+        const list = Array.isArray(data) ? data : [];
+        setSeats(list);
+        setError('');
+        syncMyLockedSeat(list);
       } catch (err) {
         if (active) setError(getErrorMessage(err, 'Koltuk haritası yüklenemedi.'));
       } finally {
@@ -46,56 +93,78 @@ export default function SeatSelection({ flight, onSeatSelect }) {
     };
     init();
 
+    // 10 saniyede bir otomatik yenileme
+    const refreshInterval = setInterval(() => {
+      if (active) loadSeats(true);
+    }, 10000);
+
     return () => {
       active = false;
-      if (lockedSeatIdRef.current) {
+      clearInterval(refreshInterval);
+      if (lockedSeatIdRef.current && !keepLockRef.current) {
         releaseSeat(lockedSeatIdRef.current).catch(() => {});
         lockedSeatIdRef.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flight?.flight_id]);
 
-  // 10 dakikalık canlı kilit sayacı
+  // Backend locked_until zamanına göre canlı kilit sayacı
   useEffect(() => {
-    if (!selectedSeatId || secondsLeft <= 0) return undefined;
-    const timer = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          const expiredId = lockedSeatIdRef.current;
-          lockedSeatIdRef.current = null;
-          setSelectedSeatId(null);
-          onSeatSelect(null);
-          if (expiredId) {
-            releaseSeat(expiredId).catch(() => {});
-          }
-          setError('Koltuk kilitleme süreniz (10 dk) doldu. Lütfen tekrar koltuk seçiniz.');
-          loadSeats(true);
-          return 0;
+    if (!selectedSeatId || !lockedUntil) return undefined;
+
+    const updateCountdown = () => {
+      const rem = calcRemainingSeconds(lockedUntil);
+      if (rem <= 0) {
+        const expiredId = lockedSeatIdRef.current;
+        lockedSeatIdRef.current = null;
+        setSelectedSeatId(null);
+        setLockedUntil(null);
+        setSecondsLeft(0);
+        onSeatSelect(null);
+        if (expiredId) {
+          releaseSeat(expiredId).catch(() => {});
         }
-        return prev - 1;
-      });
+        setError('Koltuk kilitleme süreniz doldu. Lütfen tekrar koltuk seçiniz.');
+        loadSeats(true);
+        return false;
+      }
+      setSecondsLeft(rem);
+      return true;
+    };
+
+    const initialTimer = setTimeout(updateCountdown, 0);
+    const timer = setInterval(() => {
+      if (!updateCountdown()) {
+        clearInterval(timer);
+      }
     }, 1000);
-    return () => clearInterval(timer);
+
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSeatId, secondsLeft > 0]);
+  }, [selectedSeatId, lockedUntil]);
 
   const handleSeatClick = async (seat) => {
     const status = String(seat.status || '').toUpperCase();
+    const isMine = Boolean(seat.locked_by_me) || seat.id === selectedSeatId;
     const isOccupied = seat.is_booked || status === 'BOOKED' || status === 'OCCUPIED';
-    const isLockedByOther = status === 'LOCKED' && seat.seat_id !== selectedSeatId;
+    const isLockedByOther = status === 'LOCKED' && !isMine;
 
     if (isOccupied || isLockedByOther || lockingSeatId) return;
 
-    if (seat.seat_id === selectedSeatId) {
-      setLockingSeatId(seat.seat_id);
+    if (isMine) {
+      setLockingSeatId(seat.id);
       try {
-        await releaseSeat(seat.seat_id);
+        await releaseSeat(seat.id);
       } catch {
         // yoksay
       } finally {
         lockedSeatIdRef.current = null;
         setSelectedSeatId(null);
+        setLockedUntil(null);
         setSecondsLeft(0);
         onSeatSelect(null);
         setLockingSeatId(null);
@@ -105,23 +174,26 @@ export default function SeatSelection({ flight, onSeatSelect }) {
     }
 
     setError('');
-    setLockingSeatId(seat.seat_id);
+    setLockingSeatId(seat.id);
     try {
-      if (lockedSeatIdRef.current && lockedSeatIdRef.current !== seat.seat_id) {
+      if (lockedSeatIdRef.current && lockedSeatIdRef.current !== seat.id) {
         await releaseSeat(lockedSeatIdRef.current).catch(() => {});
       }
 
-      const lockRes = await lockSeat(seat.seat_id, seat.version);
-      lockedSeatIdRef.current = seat.seat_id;
-      setSelectedSeatId(seat.seat_id);
-      setSecondsLeft(LOCK_DURATION_SECONDS);
+      const lockRes = await lockSeat(seat.id, seat.version);
+      const until = lockRes?.locked_until || null;
+      lockedSeatIdRef.current = seat.id;
+      setSelectedSeatId(seat.id);
+      setLockedUntil(until);
+      setSecondsLeft(calcRemainingSeconds(until));
 
-      const isBusiness = String(seat.seat_class || '').toUpperCase() === 'BUSINESS';
-      const multiplier = isBusiness ? 1.5 : 1.0;
-      const calculatedPrice = Math.round(Number(flight.base_price) * multiplier);
+      const calculatedPrice = calcSeatPrice(flight.base_price, seat);
 
       onSeatSelect({
         ...seat,
+        locked_by_me: true,
+        locked_until: until,
+        lockedUntil: until,
         version: lockRes?.version ?? seat.version,
         calculatedPrice,
       });
@@ -135,15 +207,20 @@ export default function SeatSelection({ flight, onSeatSelect }) {
     }
   };
 
-  const { rows, columnLetters, availableCount } = useMemo(() => {
+  const { rows, columnLetters, availableCount, businessSamplePrice } = useMemo(() => {
     const rowMap = new Map();
     const lettersSet = new Set();
     let free = 0;
+    let bizPrice = Number((Number(flight.base_price) * 1.5).toFixed(2));
 
     seats.forEach((seat) => {
       const status = String(seat.status || '').toUpperCase();
-      if (!seat.is_booked && status !== 'BOOKED' && status !== 'OCCUPIED' && (status !== 'LOCKED' || seat.seat_id === selectedSeatId)) {
+      const isMine = Boolean(seat.locked_by_me) || seat.id === selectedSeatId;
+      if (!seat.is_booked && status !== 'BOOKED' && status !== 'OCCUPIED' && (status !== 'LOCKED' || isMine)) {
         free += 1;
+      }
+      if (String(seat.seat_class || '').toUpperCase() === 'BUSINESS') {
+        bizPrice = calcSeatPrice(flight.base_price, seat);
       }
       const match = String(seat.seat_number || '').match(/^(\d+)([A-Z]+)$/i);
       const rowNum = match ? Number(match[1]) : 0;
@@ -162,11 +239,16 @@ export default function SeatSelection({ flight, onSeatSelect }) {
       });
 
     const sortedLetters = Array.from(lettersSet).sort();
-    return { rows: sortedRows, columnLetters: sortedLetters, availableCount: free };
-  }, [seats, selectedSeatId]);
+    return {
+      rows: sortedRows,
+      columnLetters: sortedLetters,
+      availableCount: free,
+      businessSamplePrice: bizPrice,
+    };
+  }, [seats, selectedSeatId, flight.base_price]);
 
   const selectedSeatObj = useMemo(
-    () => seats.find((s) => s.seat_id === selectedSeatId) || null,
+    () => seats.find((s) => s.id === selectedSeatId || s.locked_by_me) || null,
     [seats, selectedSeatId]
   );
 
@@ -252,7 +334,7 @@ export default function SeatSelection({ flight, onSeatSelect }) {
       <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '18px', margin: '22px 0 28px 0', backgroundColor: 'rgba(15, 23, 42, 0.55)', padding: '12px 20px', borderRadius: '16px', border: '1px solid rgba(255,255,255,0.07)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: '600', color: '#e2e8f0' }}>
           <span style={{ width: '18px', height: '18px', borderRadius: '6px', background: 'linear-gradient(180deg, #f59e0b 0%, #d97706 100%)', display: 'inline-block', border: '1px solid #fbbf24' }} />
-          Business (1,5x · {Math.round(Number(flight.base_price) * 1.5).toLocaleString('tr-TR')} TL)
+          Business (1,5x · {businessSamplePrice.toLocaleString('tr-TR')} TL)
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: '600', color: '#e2e8f0' }}>
           <span style={{ width: '18px', height: '18px', borderRadius: '6px', background: 'linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)', display: 'inline-block', border: '1px solid #60a5fa' }} />
@@ -374,12 +456,13 @@ export default function SeatSelection({ flight, onSeatSelect }) {
                             {leftCols.map((col) => {
                               const seat = row.seatMap[col];
                               if (!seat) return <span key={col} style={{ width: '42px', height: '40px' }} />;
+                              const isMine = Boolean(seat.locked_by_me) || seat.id === selectedSeatId;
                               return (
                                 <SeatButton
-                                  key={seat.seat_id}
+                                  key={seat.id}
                                   seat={seat}
-                                  isSelected={seat.seat_id === selectedSeatId}
-                                  isLocking={seat.seat_id === lockingSeatId}
+                                  isSelected={isMine}
+                                  isLocking={seat.id === lockingSeatId}
                                   onClick={() => handleSeatClick(seat)}
                                 />
                               );
@@ -396,12 +479,13 @@ export default function SeatSelection({ flight, onSeatSelect }) {
                             {rightCols.map((col) => {
                               const seat = row.seatMap[col];
                               if (!seat) return <span key={col} style={{ width: '42px', height: '40px' }} />;
+                              const isMine = Boolean(seat.locked_by_me) || seat.id === selectedSeatId;
                               return (
                                 <SeatButton
-                                  key={seat.seat_id}
+                                  key={seat.id}
                                   seat={seat}
-                                  isSelected={seat.seat_id === selectedSeatId}
-                                  isLocking={seat.seat_id === lockingSeatId}
+                                  isSelected={isMine}
+                                  isLocking={seat.id === lockingSeatId}
                                   onClick={() => handleSeatClick(seat)}
                                 />
                               );
@@ -473,7 +557,7 @@ export default function SeatSelection({ flight, onSeatSelect }) {
                   <div style={{ textAlign: 'right' }}>
                     <span style={{ fontSize: '12px', color: '#94a3b8', display: 'block' }}>TOPLAM BİLET TUTARI</span>
                     <strong style={{ fontSize: '26px', fontWeight: '900', color: '#38bdf8' }}>
-                      {Math.round(Number(flight.base_price) * (String(selectedSeatObj.seat_class).toUpperCase() === 'BUSINESS' ? 1.5 : 1)).toLocaleString('tr-TR')} TL
+                      {calcSeatPrice(flight.base_price, selectedSeatObj).toLocaleString('tr-TR')} TL
                     </strong>
                   </div>
                 </div>

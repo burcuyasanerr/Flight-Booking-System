@@ -1,10 +1,8 @@
 import axios from 'axios';
 
-// Backend sunucunun adresi (backend: `python -m backend`, varsayılan port 5000)
 const API_BASE_URL = 'http://localhost:5000/api';
 const TOKEN_STORAGE_KEY = 'skywings_access_token';
 
-// Backend hataları {"detail": {"code": "...", "message": "..."}} biçiminde döner.
 export const getErrorMessage = (error, fallback = 'Beklenmeyen bir hata oluştu.') => {
   if (!error?.response) {
     return 'Sunucuya ulaşılamadı. Backend çalışıyor mu? (python -m backend)';
@@ -14,7 +12,6 @@ export const getErrorMessage = (error, fallback = 'Beklenmeyen bir hata oluştu.
 
 export const getErrorCode = (error) => error?.response?.data?.detail?.code;
 
-// Token yardımcıları
 export const getAuthToken = () => localStorage.getItem(TOKEN_STORAGE_KEY);
 export const setAuthToken = (token) => {
   if (token) {
@@ -25,7 +22,6 @@ export const setAuthToken = (token) => {
 };
 export const clearAuthToken = () => localStorage.removeItem(TOKEN_STORAGE_KEY);
 
-// Koltuk kilitleri bu tarayıcı sekmesine ait bir oturum kimliğiyle tutulur.
 export const getSessionId = () => {
   let sessionId = sessionStorage.getItem('seatSessionId');
   if (!sessionId) {
@@ -47,7 +43,6 @@ const api = axios.create({
   },
 });
 
-// Her isteğe varsa Authorization: Bearer <token> ekle
 api.interceptors.request.use((config) => {
   const token = getAuthToken();
   if (token) {
@@ -56,13 +51,15 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Herhangi bir istek 401 dönerse token'ı sil ve giriş penceresini aç
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     const url = error?.config?.url || '';
-    const isAuthAttempt = url.includes('/auth/login') || url.includes('/auth/register');
-    if (error?.response?.status === 401 && !isAuthAttempt) {
+    const isSilentCheck =
+      url.includes('/auth/login') ||
+      url.includes('/auth/register') ||
+      url.includes('/auth/me');
+    if (error?.response?.status === 401 && !isSilentCheck) {
       clearAuthToken();
       if (typeof onUnauthorizedCallback === 'function') {
         onUnauthorizedCallback();
@@ -72,7 +69,19 @@ api.interceptors.response.use(
   }
 );
 
-// 1. Havalimanlarını ve Rotaları Getir
+const routeParams = (origin, destination) => {
+  const params = {};
+  if (origin) {
+    if (origin.startsWith('CITY:')) params.from_city = origin.slice(5);
+    else params.from = origin;
+  }
+  if (destination) {
+    if (destination.startsWith('CITY:')) params.to_city = destination.slice(5);
+    else params.to = destination;
+  }
+  return params;
+};
+
 export const getAirports = async () => {
   const response = await api.get('/airports');
   return response.data;
@@ -83,24 +92,24 @@ export const getRoutes = async () => {
   return response.data;
 };
 
-// 2. Uçuşları Ara ve Günlük En Düşük Fiyatları Getir
 export const searchFlights = async (origin, destination, date) => {
   const response = await api.get('/flights', {
-    params: { from: origin, to: destination, date },
+    params: { ...routeParams(origin, destination), date },
   });
   return response.data;
 };
 
 export const getDailyPrices = async (origin, destination, startDate, days = 3) => {
   const response = await api.get('/flights/daily-prices', {
-    params: { from: origin, to: destination, start_date: startDate, days },
+    params: { ...routeParams(origin, destination), start: startDate, days },
   });
   return response.data;
 };
 
-// 3. Koltuk Durumlarını Getir ve Kilitle / Bırak
 export const getSeatsByFlightId = async (flightId) => {
-  const response = await api.get(`/flights/${flightId}/seats`);
+  const response = await api.get(`/flights/${flightId}/seats`, {
+    params: { session_id: getSessionId() },
+  });
   return response.data;
 };
 
@@ -118,13 +127,11 @@ export const releaseSeat = async (seatId) => {
   return response.data;
 };
 
-// 4. Rezervasyon Oluştur (Gerçek Bilet Satın Alma)
 export const createBooking = async (bookingData) => {
   const response = await api.post('/bookings', bookingData);
   return response.data;
 };
 
-// 5. PNR ile Bilet Sorgula ve PDF Adresi
 export const getBookingByPnr = async (pnr, lastName) => {
   const params = lastName ? { last_name: lastName } : undefined;
   const response = await api.get(`/bookings/pnr/${encodeURIComponent(pnr)}`, { params });
@@ -136,7 +143,6 @@ export const getTicketPdfUrl = (pnr, lastName) => {
   return `${API_BASE_URL}/bookings/pnr/${encodeURIComponent(pnr)}/pdf${query}`;
 };
 
-// 6. Gerçek Kullanıcı Girişi / Kayıt / Oturum Doğrulama
 export const loginUser = async (credentials) => {
   const response = await api.post('/auth/login', credentials);
   return response.data;
