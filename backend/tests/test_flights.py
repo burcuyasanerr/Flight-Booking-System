@@ -1,6 +1,4 @@
-from datetime import date
-
-from backend.tests.conftest import DAY1, DAY2
+from backend.tests.conftest import DAY1, DAY2, TODAY
 
 FLIGHT_KEYS = {
     "flight_id", "flight_number", "departure_time", "arrival_time", "duration_minutes", "base_price", "status",
@@ -158,7 +156,7 @@ def test_departed_flights_are_not_listed(client, fresh_db):
             """
         )
 
-    today = date.today().isoformat()
+    today = TODAY.isoformat()
     assert 1 not in {f["flight_id"] for f in client.get("/api/flights", params={"date": today}).json()}
     assert 1 not in {f["flight_id"] for f in client.get("/api/flights").json()}
     assert client.get("/api/flights/1").status_code == 200
@@ -217,7 +215,7 @@ def test_daily_prices(client):
     ]
 
     default = client.get("/api/flights/daily-prices", params={"from": "IST", "to": "ESB"}).json()
-    assert len(default) == 7 and default[0]["date"] == date.today().isoformat()
+    assert len(default) == 7 and default[0]["date"] == TODAY.isoformat()
 
 
 def test_daily_prices_validation(client):
