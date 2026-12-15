@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plane, Sparkles, Clock, ShieldCheck, CheckCircle2, Info, AlertCircle, Loader2, X } from 'lucide-react';
-import { getErrorMessage, getSeatsByFlightId, lockSeat, releaseSeat } from './api';
+import { getErrorMessage, getSeatsByFlightId,getSessionId, lockSeat, releaseSeat } from './api';
 
 const calcRemainingSeconds = (lockedUntilIso) => {
   if (!lockedUntilIso) return 0;
@@ -29,35 +29,52 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
     keepLockRef.current = keepLockOnUnmount;
   }, [keepLockOnUnmount]);
 
-  const syncMyLockedSeat = (seatList) => {
-    const mySeat = seatList.find((s) => s.locked_by_me);
-    if (mySeat) {
-      const rem = calcRemainingSeconds(mySeat.locked_until);
-      if (rem > 0) {
-        lockedSeatIdRef.current = mySeat.id;
-        setSelectedSeatId(mySeat.id);
-        setLockedUntil(mySeat.locked_until);
-        setSecondsLeft(rem);
-        onSeatSelect({
-          ...mySeat,
-          lockedUntil: mySeat.locked_until,
-          calculatedPrice: calcSeatPrice(flight.base_price, mySeat),
-        });
-        return;
-      }
-    }
-    if (lockedSeatIdRef.current && !mySeat) {
-      lockedSeatIdRef.current = null;
-      setSelectedSeatId(null);
-      setLockedUntil(null);
-      setSecondsLeft(0);
-      onSeatSelect(null);
-    }
-  };
+  const syncMyLockedSeat = useCallback(
+      (seatList) => {
+        const currentSession = getSessionId();
+        const mySeat = seatList.find(
+          (s) =>
+            s.status === 'LOCKED' &&
+            s.locked_by_session === currentSession &&
+            (!s.locked_until || new Date(s.locked_until).getTime() > Date.now())
+        );
+
+        if (mySeat) {
+          const isNew = lockedSeatIdRef.current !== mySeat.id;
+          lockedSeatIdRef.current = mySeat.id;
+          setSelectedSeatId(mySeat.id);
+          setLockedUntil(mySeat.locked_until);
+          const diff = mySeat.locked_until
+            ? Math.max(0, Math.floor((new Date(mySeat.locked_until).getTime() - Date.now()) / 1000))
+            : 600;
+          setSecondsLeft(diff);
+
+          if (isNew) {
+            const isBusiness = String(mySeat.seat_class).toUpperCase() === 'BUSINESS';
+            const calculatedPrice = Math.round(Number(flight.base_price) * (isBusiness ? 1.5 : 1));
+            onSeatSelect({
+              ...mySeat,
+              calculatedPrice,
+              lockedUntil: mySeat.locked_until,
+            });
+          }
+        } else if (lockedSeatIdRef.current) {
+          lockedSeatIdRef.current = null;
+          setSelectedSeatId(null);
+          setLockedUntil(null);
+          setSecondsLeft(0);
+          onSeatSelect(null);
+        }
+      },
+      [flight.base_price, onSeatSelect]
+    );
 
   const loadSeats = async (silent = false) => {
     if (!flight?.flight_id) return;
-    if (!silent) setLoading(true);
+    if (!silent){
+       setLoading(true);
+       setError('');
+    }
     try {
       const data = await getSeatsByFlightId(flight.flight_id);
       const list = Array.isArray(data) ? data : [];
@@ -428,12 +445,12 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
                       <div key={row.rowNumber}>
                         {rIdx === 0 && row.isBusinessRow && (
                           <div style={{ textAlign: 'center', fontSize: '10px', fontWeight: '800', color: '#b45309', backgroundColor: '#fef3c7', padding: '5px 8px', borderRadius: '8px', marginBottom: '8px', letterSpacing: '1px' }}>
-                            ✦ BUSINESS KABİN (1,5x)
+                            BUSINESS FLIGHT
                           </div>
                         )}
                         {showEconomyDivider && (
                           <div style={{ textAlign: 'center', fontSize: '10px', fontWeight: '800', color: '#1d4ed8', backgroundColor: '#dbeafe', padding: '5px 8px', borderRadius: '8px', margin: '6px 0 8px 0', letterSpacing: '1px' }}>
-                            ECONOMY KABİN (1,0x)
+                            ECONOMY FLIGHT
                           </div>
                         )}
 

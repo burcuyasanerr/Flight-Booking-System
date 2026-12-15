@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
-import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut, Clock, ChevronLeft, ChevronRight, SlidersHorizontal, AlertCircle, Loader2, CreditCard, Phone, Luggage, Ticket, ArrowRight } from 'lucide-react';
+import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut, Clock, ChevronLeft, ChevronRight, ChevronDown, SlidersHorizontal, AlertCircle, Loader2, CreditCard, Phone, Luggage, Ticket, ArrowRight } from 'lucide-react';
 import {
   clearAuthToken,
   createBooking,
@@ -13,7 +13,6 @@ import {
   getRoutes,
   getSessionId,
   getTicketPdfUrl,
-  lockSeat,
   loginUser,
   registerUser,
   releaseSeat,
@@ -32,10 +31,37 @@ const STATUS_LABELS = {
 };
 
 const POPULAR_SHOWCASE = [
-  { origin: 'IST', destination: 'ESB', title: 'İstanbul ➔ Ankara', fallbackPrice: 1450, desc: 'Başkente gün içi sık sefer avantajı', img: '/ankara.jpg', tag: 'İş & Kültür' },
-  { origin: 'IST', destination: 'ADB', title: 'İstanbul ➔ İzmir', fallbackPrice: 1200, desc: 'Ege’nin incisine konforlu ve hızlı uçuş', img: '/izmir.jpg', tag: 'En Popüler' },
-  { origin: 'IST', destination: 'AYT', title: 'İstanbul ➔ Antalya', fallbackPrice: 1800, desc: 'Akdeniz sahillerine direkt seferler', img: '/antalya.jpg', tag: 'Tatil Rotası' },
-  { origin: 'ESB', destination: 'IST', title: 'Ankara ➔ İstanbul', fallbackPrice: 1500, desc: 'İki metropol arasında kesintisiz bağlantı', img: '/istanbul.jpg', tag: 'Sık Sefer' }
+  { origin: 'IST', destination: 'ESB', title: 'İstanbul ➔ Ankara', desc: 'Başkente gün içi sık sefer avantajı', img: '/ankara.jpg', tag: 'İş & Kültür' },
+  { origin: 'IST', destination: 'ADB', title: 'İstanbul ➔ İzmir', desc: 'Ege’nin incisine konforlu ve hızlı uçuş', img: '/izmir.jpg', tag: 'En Popüler' },
+  { origin: 'IST', destination: 'AYT', title: 'İstanbul ➔ Antalya', desc: 'Akdeniz sahillerine direkt seferler', img: '/antalya.jpg', tag: 'Tatil Rotası' },
+  { origin: 'ESB', destination: 'IST', title: 'Ankara ➔ İstanbul', desc: 'İki metropol arasında kesintisiz bağlantı', img: '/istanbul.jpg', tag: 'Sık Sefer' }
+];
+
+const FAQ_ITEMS = [
+  {
+    q: 'Seçtiğim koltuk ne kadar süre boyunca adıma ayrılır?',
+    a: 'Kabin planından seçtiğiniz koltuk 10 dakika boyunca adınıza kilitlenir. Bu süre içinde yolcu bilgilerinizi girip ödemeyi tamamlamazsanız kilit otomatik olarak kaldırılır ve koltuk yeniden satışa açılır.'
+  },
+  {
+    q: 'Business ve Economy koltuk fiyatları nasıl hesaplanır?',
+    a: 'Economy sınıfı koltuklar uçuşun temel bilet fiyatı (1,0x) üzerinden ücretlendirilir. Ön sıralardaki geniş diz mesafeli Business sınıfı koltuklar ise temel bilet fiyatının 1,5 katı (1,5x) olarak hesaplanır.'
+  },
+  {
+    q: 'Biletimi satın aldıktan sonra PDF e-biletime nasıl ulaşabilirim?',
+    a: 'Ödeme onay ekranında açılan "Bileti İndir (PDF)" butonuna tıklayarak biletinizi hemen cihazınıza indirebilirsiniz. Dilediğiniz zaman üst menüdeki "Rezervasyonlarım (PNR)" sekmesinden 6 haneli PNR kodunuz ve soyadınızla biletinize tekrar ulaşabilirsiniz.'
+  },
+  {
+    q: 'Bagaj hakkım ne kadardır?',
+    a: 'Standart uçuşlarımızda 15 kg kayıtlı bagaj ve 8 kg kabin bagajı hakkı sunulmaktadır. Sefer detaylarında ve ödeme özetinde seçtiğiniz uçuşa ait güncel bagaj haklarını görüntüleyebilirsiniz.'
+  },
+  {
+    q: 'Bilet değişikliği veya iptal işlemlerini nasıl yapabilirim?',
+    a: 'Tarife kurallarına göre kalkış saatine en az 12 saat kala 7/24 Çağrı Merkezimiz (+90 850 123 45 67) üzerinden PNR kodunuzla bilet değişiklik veya iptal talebinizi iletebilirsiniz.'
+  },
+  {
+    q: 'Online check-in ne zaman açılır?',
+    a: 'Online check-in işlemleri uçuşunuzun planlanan kalkış saatinden 24 saat önce açılır ve kalkışa 90 dakika kalana kadar devam eder.'
+  }
 ];
 
 const getLocalDateString = (daysOffset = 0, baseDateStr = null) => {
@@ -92,6 +118,9 @@ export default function App() {
   const seatSectionRef = useRef(null);
   const passengerFormRef = useRef(null);
   const resultsSectionRef = useRef(null);
+  const isPopStateRef = useRef(false);
+  const lastStepKeyRef = useRef('');
+  const latestSeatIdRef = useRef(null);
 
   const [activeTab, setActiveTab] = useState('search');
   const [tripType, setTripType] = useState('oneWay');
@@ -119,7 +148,7 @@ export default function App() {
   const [timeFilter, setTimeFilter] = useState('ALL');
   const [airlineFilter, setAirlineFilter] = useState('ALL');
   const [airportFilter, setAirportFilter] = useState('ALL');
-  
+
   // Yolcu Bilgileri & Ödeme Adımı
   const [passengerFirstName, setPassengerFirstName] = useState('');
   const [passengerLastName, setPassengerLastName] = useState('');
@@ -139,6 +168,10 @@ export default function App() {
   const [pnrError, setPnrError] = useState('');
   const [isPnrLoading, setIsPnrLoading] = useState(false);
 
+  // Destek & SSS State
+  const [isFaqOpen, setIsFaqOpen] = useState(false);
+  const [openFaqIndex, setOpenFaqIndex] = useState(0);
+
   // Auth / Modal State
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState('login');
@@ -150,7 +183,127 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
   const [user, setUser] = useState(null);
-  const [pendingActionAfterAuth, setPendingActionAfterAuth] = useState(null);
+
+  // Aktif kilitli koltuk ID'sini popstate temizliği için güncel tut
+  useEffect(() => {
+    latestSeatIdRef.current = pendingOrder?.seatId || chosenSeat?.id || null;
+  }, [pendingOrder, chosenSeat]);
+
+  // Tarayıcı Geri / İleri (History API) Senkronizasyonu
+  useEffect(() => {
+    const view = isAuthOpen
+      ? 'auth'
+      : activeTab !== 'search'
+        ? activeTab
+        : pendingOrder
+          ? 'payment'
+          : bookingSummary
+            ? 'confirmed'
+            : selectedFlight
+              ? 'seats'
+              : hasSearched
+                ? 'results'
+                : 'home';
+
+    const stepKey = `${view}:${selectedFlight?.flight_id || ''}:${pendingOrder?.seatId || ''}:${bookingSummary?.pnr || ''}`;
+
+    const snapshot = {
+      skywingsNav: true,
+      activeTab,
+      isAuthOpen,
+      hasSearched,
+      origin,
+      destination,
+      departureDate,
+      returnDate,
+      tripType,
+      selectedFlight,
+      pendingOrder,
+      bookingSummary,
+    };
+
+    if (!lastStepKeyRef.current) {
+      window.history.replaceState(snapshot, '');
+      lastStepKeyRef.current = stepKey;
+      return;
+    }
+
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      lastStepKeyRef.current = stepKey;
+      return;
+    }
+
+    if (lastStepKeyRef.current !== stepKey) {
+      window.history.pushState(snapshot, '');
+      lastStepKeyRef.current = stepKey;
+    }
+  }, [
+    activeTab,
+    isAuthOpen,
+    hasSearched,
+    selectedFlight,
+    pendingOrder,
+    bookingSummary,
+    origin,
+    destination,
+    departureDate,
+    returnDate,
+    tripType,
+  ]);
+
+  useEffect(() => {
+    const handlePopState = (event) => {
+      const state = event.state;
+      isPopStateRef.current = true;
+
+      if (!state || !state.skywingsNav) {
+        if (latestSeatIdRef.current) {
+          releaseSeat(latestSeatIdRef.current).catch(() => {});
+        }
+        setIsAuthOpen(false);
+        setActiveTab('search');
+        setPendingOrder(null);
+        setBookingSummary(null);
+        setChosenSeat(null);
+        setSelectedFlight(null);
+        setHasSearched(false);
+        setErrorMessage('');
+        return;
+      }
+
+      if (!state.selectedFlight && latestSeatIdRef.current) {
+        releaseSeat(latestSeatIdRef.current).catch(() => {});
+        setChosenSeat(null);
+      }
+
+      setActiveTab(state.activeTab || 'search');
+      setIsAuthOpen(Boolean(state.isAuthOpen));
+      setHasSearched(Boolean(state.hasSearched));
+      if (state.origin !== undefined) setOrigin(state.origin);
+      if (state.destination !== undefined) setDestination(state.destination);
+      if (state.departureDate) setDepartureDate(state.departureDate);
+      if (state.returnDate) setReturnDate(state.returnDate);
+      if (state.tripType) setTripType(state.tripType);
+      setSelectedFlight(state.selectedFlight || null);
+      setPendingOrder(state.pendingOrder || null);
+      setBookingSummary(state.bookingSummary || null);
+      setErrorMessage('');
+
+      if (state.selectedFlight && !state.pendingOrder && !state.bookingSummary) {
+        setTimeout(() => {
+          seatSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      } else if (state.hasSearched && !state.selectedFlight) {
+        setTimeout(() => {
+          resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   const fillPassengerFromUser = (u) => {
     if (!u) return;
@@ -243,10 +396,20 @@ export default function App() {
     };
   }, [pendingOrder]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (chosenSeat?.id) await releaseSeat(chosenSeat.id).catch(() => {});
     clearAuthToken();
     setUser(null);
-    setPendingActionAfterAuth(null);
+    setPendingOrder(null);
+    setChosenSeat(null);
+    setSelectedFlight(null);
+    setBookingSummary(null);
+    setPassengerFirstName('');
+    setPassengerLastName('');
+    setPassengerEmail('');
+    setPassengerPhone('');
+    setPassengerIdentity('');
+    setErrorMessage('');
   };
 
   const handleSwapLocations = () => {
@@ -275,6 +438,7 @@ export default function App() {
   };
 
   const executeSearch = async (targetDate = departureDate, customOrigin = origin, customDestination = destination, shouldScroll = false) => {
+    if (chosenSeat?.id) releaseSeat(chosenSeat.id).catch(() => {});
     setSelectedFlight(null);
     setChosenSeat(null);
     setPendingOrder(null);
@@ -316,36 +480,12 @@ export default function App() {
 
   const handleSearch = (e) => {
     e.preventDefault();
-    if (!user || !getAuthToken()) {
-      setPendingActionAfterAuth({
-        type: 'search',
-        departureDate,
-        origin,
-        destination,
-      });
-      setAuthTab('login');
-      setAuthError('Uçuş aramak ve seferleri görüntülemek için lütfen giriş yapınız veya kayıt olunuz.');
-      setIsAuthOpen(true);
-      return;
-    }
     executeSearch(departureDate, origin, destination, true);
   };
 
   const handlePopularRouteClick = (origCode, destCode) => {
     setOrigin(origCode);
     setDestination(destCode);
-    if (!user || !getAuthToken()) {
-      setPendingActionAfterAuth({
-        type: 'search',
-        departureDate,
-        origin: origCode,
-        destination: destCode,
-      });
-      setAuthTab('login');
-      setAuthError('Uçuş seferlerini görüntülemek için lütfen giriş yapınız veya kayıt olunuz.');
-      setIsAuthOpen(true);
-      return;
-    }
     executeSearch(departureDate, origCode, destCode, true);
   };
 
@@ -357,6 +497,8 @@ export default function App() {
   };
 
   const activateFlightSeatSelection = (flight) => {
+    if (selectedFlight?.flight_id === flight.flight_id) return;
+    if (chosenSeat?.id) releaseSeat(chosenSeat.id).catch(() => {});
     setSelectedFlight(flight);
     setChosenSeat(null);
     setErrorMessage('');
@@ -366,28 +508,18 @@ export default function App() {
   };
 
   const handleSelectFlightForSeats = (flight) => {
-    if (!user || !getAuthToken()) {
-      setPendingActionAfterAuth({
-        type: 'selectFlight',
-        flight,
-      });
-      setAuthTab('login');
-      setAuthError('Koltuk seçimi yapmak için lütfen giriş yapınız veya kayıt olunuz.');
-      setIsAuthOpen(true);
-      return;
-    }
     activateFlightSeatSelection(flight);
   };
 
-  const handleSeatChosen = (seatObj) => {
+  const handleSeatChosen = useCallback((seatObj) => {
     setChosenSeat(seatObj);
-    setErrorMessage('');
     if (seatObj) {
+      setErrorMessage('');
       setTimeout(() => {
         passengerFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 140);
     }
-  };
+  }, []);
 
   const handleProceedToPayment = (e) => {
     e.preventDefault();
@@ -463,14 +595,7 @@ export default function App() {
   };
 
   const handleBackFromPayment = () => {
-    if (pendingOrder?.seatId) {
-      releaseSeat(pendingOrder.seatId).catch(() => {});
-    }
     setPendingOrder(null);
-    setChosenSeat(null);
-    setTimeout(() => {
-      seatSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 120);
   };
 
   const handleCompleteReceiptPayment = async () => {
@@ -491,17 +616,7 @@ export default function App() {
     };
 
     try {
-      let booking;
-      try {
-        booking = await createBooking(payload);
-      } catch (firstErr) {
-        if (firstErr?.response?.status === 409) {
-          await lockSeat(pendingOrder.seatId, pendingOrder.seatVersion);
-          booking = await createBooking(payload);
-        } else {
-          throw firstErr;
-        }
-      }
+      const booking = await createBooking(payload);
 
       const confirmedSummary = {
         ...pendingOrder,
@@ -517,7 +632,11 @@ export default function App() {
       window.scrollTo({ top: 180, behavior: 'smooth' });
     } catch (error) {
       const msg = getErrorMessage(error, 'Bilet satın alınırken bir hata oluştu.');
-      setErrorMessage(msg);
+      if (error?.response?.status === 409) {
+        setPendingOrder(null);
+        setChosenSeat(null);
+        setErrorMessage(`${msg} Lütfen yeniden koltuk seçiniz.`);
+      }
       throw new Error(msg, { cause: error });
     }
   };
@@ -627,16 +746,6 @@ export default function App() {
       setAuthLastName('');
       setAuthPhone('');
       setAuthError('');
-
-      if (pendingActionAfterAuth) {
-        const action = pendingActionAfterAuth;
-        setPendingActionAfterAuth(null);
-        if (action.type === 'search') {
-          executeSearch(action.departureDate, action.origin, action.destination, true);
-        } else if (action.type === 'selectFlight') {
-          activateFlightSeatSelection(action.flight);
-        }
-      }
     } catch (error) {
       setAuthError(getErrorMessage(error, authTab === 'login' ? 'Giriş yapılamadı.' : 'Kayıt tamamlanamadı.'));
     } finally {
@@ -702,14 +811,6 @@ export default function App() {
     const item = dailyPrices.find((d) => d.date === dateStr);
     if (!item || item.min_price == null) return 'Sefer yok';
     return `${Number(item.min_price).toLocaleString('tr-TR')} TL`;
-  };
-
-  const getLiveShowcasePrice = (origCode, destCode, fallback) => {
-    const found = routes.find((r) => r.departure_code === origCode && r.arrival_code === destCode);
-    if (found && found.min_price != null) {
-      return `${Number(found.min_price).toLocaleString('tr-TR')} TL`;
-    }
-    return `${fallback.toLocaleString('tr-TR')} TL`;
   };
 
   const formatPaymentTimer = (sec) => {
@@ -794,7 +895,7 @@ export default function App() {
             </div>
           ) : (
             <button
-              onClick={() => { setPendingActionAfterAuth(null); setAuthError(''); setIsAuthOpen(true); }}
+              onClick={() => { setAuthError(''); setIsAuthOpen(true); }}
               style={{
                 background: 'linear-gradient(135deg, #2563eb 0%, #0284c7 100%)',
                 color: 'white',
@@ -844,7 +945,7 @@ export default function App() {
             overflowY: 'auto'
           }}>
             <button
-              onClick={() => { setIsAuthOpen(false); setPendingActionAfterAuth(null); }}
+              onClick={() => setIsAuthOpen(false)}
               style={{ position: 'absolute', top: '20px', right: '20px', border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b' }}
             >
               <X size={20} />
@@ -1023,7 +1124,7 @@ export default function App() {
                       onClick={handleBackFromPayment}
                       style={{ backgroundColor: '#f1f5f9', color: '#475569', border: 'none', padding: '10px 16px', borderRadius: '10px', fontSize: '13px', fontWeight: '700', cursor: 'pointer' }}
                     >
-                      ← Koltuk Seçimine Dön
+                      ← Yolcu Bilgilerine Dön
                     </button>
                   </div>
                 </div>
@@ -1814,7 +1915,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* POPÜLER ROTALAR (TIKLANABİLİR + CANLI FİYATLI) */}
+                {/* POPÜLER ROTALAR (TIKLANABİLİR) */}
                 <div style={{ marginTop: '36px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1828,36 +1929,30 @@ export default function App() {
                     </div>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '22px' }}>
-                    {POPULAR_SHOWCASE.map((item, idx) => {
-                      const livePrice = getLiveShowcasePrice(item.origin, item.destination, item.fallbackPrice);
-                      return (
-                        <div
-                          key={idx}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => handlePopularRouteClick(item.origin, item.destination)}
-                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handlePopularRouteClick(item.origin, item.destination); }}
-                          className="skywings-hover-card"
-                          style={{ backgroundColor: '#ffffff', borderRadius: '20px', overflow: 'hidden', border: '1px solid #e2e8f0', boxShadow: '0 8px 20px rgba(0,0,0,0.04)', cursor: 'pointer' }}
-                        >
-                          <div style={{ height: '165px', width: '100%', backgroundImage: `linear-gradient(to top, rgba(15,23,42,0.65) 0%, transparent 55%), url(${item.img})`, backgroundSize: 'cover', backgroundPosition: 'center', position: 'relative', backgroundColor: '#cbd5e1' }}>
-                            <span style={{ position: 'absolute', top: '12px', left: '12px', backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(6px)', color: '#f8fafc', padding: '4px 10px', borderRadius: '8px', fontSize: '11px', fontWeight: '700' }}>
-                              {item.tag}
-                            </span>
-                            <span style={{ position: 'absolute', bottom: '12px', right: '12px', background: 'linear-gradient(135deg, #2563eb 0%, #0284c7 100%)', color: 'white', padding: '6px 14px', borderRadius: '12px', fontSize: '14px', fontWeight: '800', boxShadow: '0 4px 12px rgba(37,99,235,0.4)' }}>
-                              {livePrice}’den
-                            </span>
-                          </div>
-                          <div style={{ padding: '18px 20px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                              <span style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a' }}>{item.title}</span>
-                              <span style={{ fontSize: '12px', fontWeight: '700', color: '#2563eb' }}>Seferleri Gör →</span>
-                            </div>
-                            <div style={{ fontSize: '13px', color: '#64748b' }}>{item.desc}</div>
-                          </div>
+                    {POPULAR_SHOWCASE.map((item, idx) => (
+                      <div
+                        key={idx}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handlePopularRouteClick(item.origin, item.destination)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handlePopularRouteClick(item.origin, item.destination); }}
+                        className="skywings-hover-card"
+                        style={{ backgroundColor: '#ffffff', borderRadius: '20px', overflow: 'hidden', border: '1px solid #e2e8f0', boxShadow: '0 8px 20px rgba(0,0,0,0.04)', cursor: 'pointer' }}
+                      >
+                        <div style={{ height: '165px', width: '100%', backgroundImage: `linear-gradient(to top, rgba(15,23,42,0.65) 0%, transparent 55%), url(${item.img})`, backgroundSize: 'cover', backgroundPosition: 'center', position: 'relative', backgroundColor: '#cbd5e1' }}>
+                          <span style={{ position: 'absolute', top: '12px', left: '12px', backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(6px)', color: '#f8fafc', padding: '4px 10px', borderRadius: '8px', fontSize: '11px', fontWeight: '700' }}>
+                            {item.tag}
+                          </span>
                         </div>
-                      );
-                    })}
+                        <div style={{ padding: '18px 20px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                            <span style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a' }}>{item.title}</span>
+                            <span style={{ fontSize: '12px', fontWeight: '700', color: '#2563eb' }}>Seferleri Gör →</span>
+                          </div>
+                          <div style={{ fontSize: '13px', color: '#64748b' }}>{item.desc}</div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
@@ -2037,12 +2132,96 @@ export default function App() {
                   <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '15px' }}>+90 850 123 45 67 — Kesintisiz Müşteri Hizmetleri</p>
                 </div>
               </div>
-              <div style={{ backgroundColor: '#f8fafc', padding: '24px', borderRadius: '18px', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '20px' }}>
-                <HelpCircle color="#2563eb" size={28} />
-                <div>
-                  <h4 style={{ margin: 0, fontSize: '18px', fontWeight: '700', color: '#0f172a' }}>Sıkça Sorulan Sorular</h4>
-                  <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '15px' }}>Bilet değişikliği, bagaj hakları ve rezervasyon kuralları.</p>
-                </div>
+
+              <div style={{ backgroundColor: '#f8fafc', borderRadius: '18px', border: isFaqOpen ? '1px solid #93c5fd' : '1px solid #e2e8f0', overflow: 'hidden', transition: 'border-color 0.2s ease' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsFaqOpen((prev) => !prev)}
+                  style={{
+                    width: '100%',
+                    padding: '24px',
+                    background: 'transparent',
+                    border: 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '20px',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+                    <HelpCircle color="#2563eb" size={28} style={{ flexShrink: 0 }} />
+                    <div>
+                      <h4 style={{ margin: 0, fontSize: '18px', fontWeight: '700', color: '#0f172a' }}>Sıkça Sorulan Sorular</h4>
+                      <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '15px' }}>Bilet değişikliği, bagaj hakları ve rezervasyon kuralları.</p>
+                    </div>
+                  </div>
+                  <ChevronDown
+                    size={22}
+                    color="#2563eb"
+                    style={{
+                      flexShrink: 0,
+                      transform: isFaqOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 0.2s ease'
+                    }}
+                  />
+                </button>
+
+                {isFaqOpen && (
+                  <div style={{ padding: '0 24px 24px 24px', borderTop: '1px solid #e2e8f0', display: 'grid', gap: '12px', paddingTop: '20px' }}>
+                    {FAQ_ITEMS.map((item, idx) => {
+                      const isExpanded = openFaqIndex === idx;
+                      return (
+                        <div
+                          key={item.q}
+                          style={{
+                            backgroundColor: '#ffffff',
+                            borderRadius: '14px',
+                            border: isExpanded ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
+                            overflow: 'hidden'
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setOpenFaqIndex(isExpanded ? -1 : idx)}
+                            style={{
+                              width: '100%',
+                              padding: '16px 20px',
+                              background: 'transparent',
+                              border: 'none',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '12px',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              fontSize: '15px',
+                              fontWeight: '700',
+                              color: isExpanded ? '#1d4ed8' : '#0f172a'
+                            }}
+                          >
+                            <span>{item.q}</span>
+                            <ChevronDown
+                              size={18}
+                              color={isExpanded ? '#2563eb' : '#64748b'}
+                              style={{
+                                flexShrink: 0,
+                                transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                                transition: 'transform 0.2s ease'
+                              }}
+                            />
+                          </button>
+                          {isExpanded && (
+                            <div style={{ padding: '0 20px 16px 20px', fontSize: '14px', color: '#475569', lineHeight: '1.6' }}>
+                              {item.a}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           </div>
