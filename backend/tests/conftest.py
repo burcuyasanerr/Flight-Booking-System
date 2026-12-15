@@ -10,7 +10,7 @@ dokunulmaz. PostgreSQL'e bağlanılamazsa testler atlanır.
     python -m pytest backend/tests -v
 """
 
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 
@@ -31,10 +31,14 @@ DATABASE_DIR = Path(__file__).resolve().parents[2] / "database"
 
 SEED_DAYS = 10
 
+# "Bugün" veritabanıyla aynı dilimde (Europe/Istanbul, UTC+3) alınır. date.today() kullanılırsa
+# UTC'de çalışan GitHub Actions'ta 00:00-03:00 (TSİ) arasında testler bir gün geride kalır.
+TODAY = datetime.now(timezone(timedelta(hours=3))).date()
+
 # seed.sql sabit örnek uçuşları (id 1-10) bugünden 7, 8 ve 9 gün sonrasına kurar
-DAY1 = (date.today() + timedelta(days=7)).isoformat()
-DAY2 = (date.today() + timedelta(days=8)).isoformat()
-DAY3 = (date.today() + timedelta(days=9)).isoformat()
+DAY1 = (TODAY + timedelta(days=7)).isoformat()
+DAY2 = (TODAY + timedelta(days=8)).isoformat()
+DAY3 = (TODAY + timedelta(days=9)).isoformat()
 
 # seed.sql'deki test hesapları
 AHMET = {"email": "ahmet.yilmaz@example.com", "password": "Test1234!"}
