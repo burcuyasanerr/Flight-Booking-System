@@ -23,6 +23,13 @@ def tr_upper(text: Optional[str]) -> str:
     return text.translate(trans).upper()
 
 
+def format_price_tr(amount: Union[Decimal, float, int], currency: str = "TRY") -> str:
+    """Tutarı Türkçe para birimi biçiminde (örn. 2.175,00 TL) döndürür."""
+    formatted = f"{Decimal(str(amount)):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    unit = "TL" if (currency or "").strip().upper() in ("", "TRY", "TL") else currency.strip()
+    return f"{formatted} {unit}"
+
+
 class CabinClass(str, Enum):
     """
     Madde 34: Veritabanı şemasındaki CHECK (seat_class IN ('BUSINESS', 'ECONOMY'))

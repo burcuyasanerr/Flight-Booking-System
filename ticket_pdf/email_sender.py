@@ -29,7 +29,7 @@ from pathlib import Path
 import smtplib
 from typing import Optional
 
-from ticket_pdf.models import FlightTicket
+from ticket_pdf.models import FlightTicket, format_price_tr
 from ticket_pdf.service import TicketService
 
 logger = logging.getLogger(__name__)
@@ -101,7 +101,7 @@ def build_ticket_email_message(
     pnr = ticket.ticket.pnr_code
     dep_str = ticket.flight.departure_datetime.strftime("%d.%m.%Y %H:%M")
     arr_str = ticket.flight.arrival_datetime.strftime("%d.%m.%Y %H:%M")
-    price_str = f"{ticket.ticket.total_price:,.2f} {ticket.ticket.currency}"
+    price_str = format_price_tr(ticket.ticket.total_price, ticket.ticket.currency)
 
     msg = EmailMessage()
     msg["Subject"] = f"Uçuş Biletiniz Hazır - PNR: {pnr} ({ticket.flight.flight_number})"
