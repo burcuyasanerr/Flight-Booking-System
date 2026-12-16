@@ -130,7 +130,7 @@ def _create_qr_image(ticket: FlightTicket, size: int = 140) -> RLImage:
     pil_img.save(img_buffer, format="PNG")
     img_buffer.seek(0)
 
-    return RLImage(img_buffer, width=3.0 * cm, height=3.0 * cm)
+    return RLImage(img_buffer, width=2.7 * cm, height=2.7 * cm)
 
 
 def _create_barcode(ticket: FlightTicket) -> Drawing:
@@ -211,6 +211,61 @@ class TicketPDFBuilder:
             leading=11,
             alignment=1,  # Orta
             textColor=PRIMARY_NAVY,
+        )
+        self.style_route_label = ParagraphStyle(
+            "RouteLabel",
+            parent=self.styles["Normal"],
+            fontName=FONT_REGULAR,
+            fontSize=7,
+            leading=9,
+            textColor=TEXT_MUTED,
+        )
+        self.style_route_time = ParagraphStyle(
+            "RouteTime",
+            parent=self.styles["Normal"],
+            fontName=FONT_BOLD,
+            fontSize=8.5,
+            leading=10.5,
+            textColor=TEXT_DARK,
+        )
+        self.style_route_date = ParagraphStyle(
+            "RouteDate",
+            parent=self.styles["Normal"],
+            fontName=FONT_REGULAR,
+            fontSize=7,
+            leading=9,
+            textColor=TEXT_MUTED,
+        )
+        self.style_route_airport = ParagraphStyle(
+            "RouteAirport",
+            parent=self.styles["Normal"],
+            fontName=FONT_REGULAR,
+            fontSize=7,
+            leading=8.8,
+            textColor=colors.HexColor("#475569"),
+        )
+        self.style_stub_label = ParagraphStyle(
+            "StubLabel",
+            parent=self.style_label,
+            alignment=1,
+        )
+        self.style_stub_meta = ParagraphStyle(
+            "StubMeta",
+            parent=self.styles["Normal"],
+            fontName=FONT_REGULAR,
+            fontSize=7.5,
+            leading=10,
+            alignment=1,
+            textColor=TEXT_DARK,
+        )
+        self.style_stub_route = ParagraphStyle(
+            "StubRoute",
+            parent=self.styles["Normal"],
+            fontName=FONT_BOLD,
+            fontSize=10.5,
+            leading=13,
+            alignment=1,
+            textColor=PRIMARY_NAVY if not self.is_cancelled else DANGER_RED,
         )
         self.style_section_title = ParagraphStyle(
             "SectionTitle",
@@ -385,6 +440,7 @@ class TicketPDFBuilder:
 
         route_vector = _create_route_vector(width=115, height=18)
         mid_column = [
+            Spacer(1, 3.5 * mm),
             Paragraph(f"<font size=7.5 color='#64748B'>UÇUŞ:</font> <b>{xml_escape(f.flight_number)}</b>", self.style_route_arrow),
             Spacer(1, 1 * mm),
             route_vector,
@@ -392,33 +448,45 @@ class TicketPDFBuilder:
             Paragraph(f"<font size=7 color='#0B192C'>Süre: <b>{f.duration_formatted}</b></font>", self.style_route_arrow),
         ]
 
-        route_table_data = [
-            [
-                Paragraph(f"<font size=7 color='#64748B'>KALKIŞ / ORIGIN</font><br/>"
-                          f"<b>{xml_escape(f.origin_code)}</b><br/>"
-                          f"<font size=8><b>{dep_time_str}</b></font><br/>"
-                          f"<font size=7 color='#64748B'>{dep_date_str}</font><br/>"
-                          f"<font size=6.5 color='#475569'>{xml_escape(f.origin_name)}</font>", self.style_val_huge),
-                mid_column,
-                Paragraph(f"<font size=7 color='#64748B'>VARIŞ / DESTINATION</font><br/>"
-                          f"<b>{xml_escape(f.destination_code)}</b><br/>"
-                          f"<font size=8><b>{arr_time_str}</b></font><br/>"
-                          f"<font size=7 color='#64748B'>{arr_date_str}</font><br/>"
-                          f"<font size=6.5 color='#475569'>{xml_escape(f.destination_name)}</font>", self.style_val_huge),
-            ]
+        origin_column = [
+            Paragraph("KALKIŞ / ORIGIN", self.style_route_label),
+            Paragraph(f"<b>{xml_escape(f.origin_code)}</b>", self.style_val_huge),
+            Spacer(1, 0.8 * mm),
+            Paragraph(f"<b>{dep_time_str}</b>", self.style_route_time),
+            Paragraph(dep_date_str, self.style_route_date),
+            Spacer(1, 0.8 * mm),
+            Paragraph(xml_escape(f.origin_name), self.style_route_airport),
         ]
+        dest_column = [
+            Paragraph("VARIŞ / DESTINATION", self.style_route_label),
+            Paragraph(f"<b>{xml_escape(f.destination_code)}</b>", self.style_val_huge),
+            Spacer(1, 0.8 * mm),
+            Paragraph(f"<b>{arr_time_str}</b>", self.style_route_time),
+            Paragraph(arr_date_str, self.style_route_date),
+            Spacer(1, 0.8 * mm),
+            Paragraph(xml_escape(f.destination_name), self.style_route_airport),
+        ]
+
+        route_table_data = [[origin_column, mid_column, dest_column]]
         route_table = Table(route_table_data, colWidths=[3.7 * cm, 4.4 * cm, 3.7 * cm])
         route_table.setStyle(
             TableStyle([
-                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+                ("ALIGN", (1, 0), (1, 0), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("TOPPADDING", (0, 0), (-1, -1), 4),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 2),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 2),
             ])
         )
 
         passenger_name_style = self._fit_bold_style(
-            "PassengerNameFit", p.full_name, max_width=(4.7 * cm) - 6
+            "PassengerNameFit", p.full_name, max_width=(4.5 * cm) - 6
+        )
+        gate_raw = f.gate or "Havalimanında duyurulacaktır"
+        gate_style = self._fit_bold_style(
+            "GateFit", gate_raw, max_width=(3.3 * cm) - 6, base_size=10.0, min_size=8.0, max_lines=2
         )
         row1_data = [
             [
@@ -430,20 +498,29 @@ class TicketPDFBuilder:
             [
                 Paragraph(f"<b>{xml_escape(p.full_name)}</b>", passenger_name_style),
                 Paragraph(f"<b>{xml_escape(t.seat_number)}</b>", self.style_val_bold),
-                Paragraph(f"<b>{gate_display}</b>", self.style_val_bold),
+                Paragraph(f"<b>{gate_display}</b>", gate_style),
                 Paragraph(f"<b>{boarding_time_str}</b>", self.style_val_bold),
             ],
         ]
-        row1_table = Table(row1_data, colWidths=[4.7 * cm, 2.0 * cm, 3.1 * cm, 2.0 * cm])
+        row1_table = Table(row1_data, colWidths=[4.5 * cm, 1.9 * cm, 3.3 * cm, 2.1 * cm])
         row1_table.setStyle(
             TableStyle([
-                ("TOPPADDING", (0, 0), (-1, -1), 1),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
-                ("LEFTPADDING", (0, 0), (-1, -1), 1),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 1),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, 0), 1),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), 4),
+                ("TOPPADDING", (0, 1), (-1, 1), 1),
+                ("BOTTOMPADDING", (0, 1), (-1, 1), 2),
+                ("LEFTPADDING", (0, 0), (-1, -1), 2),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
             ])
         )
 
+        baggage_style = self._fit_bold_style(
+            "BaggageFit", t.baggage_allowance, max_width=(4.4 * cm) - 6, base_size=10.5, min_size=7.5, max_lines=1
+        )
+        status_style = self._fit_bold_style(
+            "StatusFit", t.ticket_status.display_name, max_width=(2.7 * cm) - 6, base_size=10.5, min_size=7.5, max_lines=1
+        )
         row2_data = [
             [
                 Paragraph("KABİN SINIFI / CLASS", self.style_label),
@@ -453,27 +530,30 @@ class TicketPDFBuilder:
             ],
             [
                 Paragraph(f"<b>{t.cabin_class.display_name}</b>", self.style_val_bold),
-                Paragraph(f"<b>{xml_escape(t.baggage_allowance)}</b>", self.style_val_bold),
+                Paragraph(f"<b>{xml_escape(t.baggage_allowance)}</b>", baggage_style),
                 Paragraph(f"<b>{terminal_display}</b>", self.style_val_bold),
-                Paragraph(f"<font color='{'#DC2626' if self.is_cancelled else '#059669'}'><b>{t.ticket_status.display_name}</b></font>", self.style_val_bold),
+                Paragraph(f"<font color='{'#DC2626' if self.is_cancelled else '#059669'}'><b>{t.ticket_status.display_name}</b></font>", status_style),
             ],
         ]
-        row2_table = Table(row2_data, colWidths=[2.8 * cm, 4.3 * cm, 2.0 * cm, 2.7 * cm])
+        row2_table = Table(row2_data, colWidths=[3.0 * cm, 4.4 * cm, 1.7 * cm, 2.7 * cm])
         row2_table.setStyle(
             TableStyle([
-                ("TOPPADDING", (0, 0), (-1, -1), 1),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
-                ("LEFTPADDING", (0, 0), (-1, -1), 1),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 1),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, 0), 1),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), 4),
+                ("TOPPADDING", (0, 1), (-1, 1), 1),
+                ("BOTTOMPADDING", (0, 1), (-1, 1), 2),
+                ("LEFTPADDING", (0, 0), (-1, -1), 2),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
             ])
         )
 
         left_content = [
             route_table,
             Spacer(1, 3 * mm),
-            HRFlowable(width="100%", thickness=0.5, color=BORDER_GRAY, spaceBefore=2, spaceAfter=4),
+            HRFlowable(width="100%", thickness=0.5, color=BORDER_GRAY, spaceBefore=2, spaceAfter=5),
             row1_table,
-            Spacer(1, 2 * mm),
+            Spacer(1, 2.5 * mm),
             row2_table,
         ]
 
@@ -484,14 +564,20 @@ class TicketPDFBuilder:
         stub_name_style = self._fit_bold_style(
             "StubNameFit", p.stub_name, max_width=(5.4 * cm) - 16
         )
+        stub_name_style.alignment = 1
         stub_data = [
-            [Paragraph("<font size=7 color='#64748B'>KUPON / PASSENGER STUB</font>", self.style_label)],
+            [Paragraph("KUPON / PASSENGER STUB", self.style_stub_label)],
             [Paragraph(f"<b>{xml_escape(p.stub_name)}</b>", stub_name_style)],
             [Paragraph(f"<font size=7 color='#64748B'>UÇUŞ:</font> <b>{xml_escape(f.flight_number)}</b> &nbsp;&nbsp; "
-                       f"<font size=7 color='#64748B'>PNR:</font> <b>{xml_escape(t.pnr_code)}</b>", self.style_info_text)],
-            [Paragraph(f"<b>{xml_escape(f.origin_code)} &gt; {xml_escape(f.destination_code)}</b>", self.style_val_bold)],
-            [Paragraph(f"<font size=7 color='#64748B'>KOLTUK:</font> <b>{xml_escape(t.seat_number)}</b>", self.style_info_text)],
+                       f"<font size=7 color='#64748B'>PNR:</font> <b>{xml_escape(t.pnr_code)}</b>", self.style_stub_meta)],
+            [Paragraph(f"<b>{xml_escape(f.origin_code)} &gt; {xml_escape(f.destination_code)}</b>", self.style_stub_route)],
+            [Paragraph(f"<font size=7 color='#64748B'>TARİH:</font> <b>{dep_date_str}</b> &nbsp;&nbsp; "
+                       f"<font size=7 color='#64748B'>SAAT:</font> <b>{dep_time_str}</b>", self.style_stub_meta)],
+            [Paragraph(f"<font size=7 color='#64748B'>KOLTUK:</font> <b>{xml_escape(t.seat_number)}</b> &nbsp;&nbsp; "
+                       f"<font size=7 color='#64748B'>SINIF:</font> <b>{xml_escape(t.cabin_class.display_name)}</b>", self.style_stub_meta)],
+            [Spacer(1, 2 * mm)],
             [qr_flowable],
+            [Spacer(1, 3.5 * mm)],
             [barcode_flowable],
         ]
         stub_table = Table(stub_data, colWidths=[5.4 * cm])
@@ -623,7 +709,7 @@ class TicketPDFBuilder:
         left_text = Paragraph(
             f"<font size=6.5 color='#64748B'>"
             f"Düzenlenme Zamanı: {issue_time} | Belge No: {doc_no}<br/>"
-            f"İletişim Destek: destek@flightbooking.com | Web: www.flightbooker-team19.com"
+            f"SkyWings | Destek: destek@skywings.com | Web: www.skywings.com"
             f"</font>",
             self.style_info_text,
         )

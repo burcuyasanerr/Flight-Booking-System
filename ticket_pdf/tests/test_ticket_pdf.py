@@ -252,11 +252,21 @@ class TestTicketDatabaseMappingAndSurname(unittest.TestCase):
         self.assertIn("JOIN airlines", fake_db.cursor.executed_query)
 
     def test_airline_and_baggage_come_from_db_query(self):
+        from ticket_pdf.service import _format_airport_display
+
+        self.assertEqual(_format_airport_display("İstanbul", "İstanbul Havalimanı"), "İstanbul Havalimanı")
+        self.assertEqual(_format_airport_display("Ankara", "Ankara Esenboğa Havalimanı"), "Ankara Esenboğa Havalimanı")
+        self.assertEqual(
+            _format_airport_display("Adana", "Çukurova Uluslararası Havalimanı"),
+            "Adana (Çukurova Uluslararası Havalimanı)",
+        )
+
         fake_db = _FakeDBManager(self._sample_db_row(airline="Pegasus", checked_kg=15, cabin_kg=8))
         ticket = TicketService.get_ticket_from_db("PC99XY", last_name="IŞIK", db_manager=fake_db)
         self.assertIsNotNone(ticket)
         self.assertEqual(ticket.flight.airline_name, "Pegasus")
         self.assertEqual(ticket.ticket.baggage_allowance, "15 Kg Bagaj + 8 Kg Kabin")
+        self.assertEqual(ticket.flight.origin_name, "İstanbul (Sabiha Gökçen Havalimanı)")
 
 
 class TestTicketFromTestDB(unittest.TestCase):
@@ -354,6 +364,12 @@ class TestTicketFromTestDB(unittest.TestCase):
         normalized_text = " ".join(doc[0].get_text().split())
         self.assertIn("TÜRK HAVA YOLLARI", normalized_text)
         self.assertIn("20 Kg Bagaj + 8 Kg Kabin", normalized_text)
+        self.assertIn("İstanbul Havalimanı", normalized_text)
+        self.assertIn("Ankara Esenboğa Havalimanı", normalized_text)
+        self.assertNotIn("İstanbul (İstanbul Havalimanı)", normalized_text)
+        self.assertNotIn("Ankara (Ankara Esenboğa Havalimanı)", normalized_text)
+        self.assertIn("SINIF: Business", normalized_text)
+        self.assertIn("SkyWings", normalized_text)
 
 
 if __name__ == "__main__":
