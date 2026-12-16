@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
 import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut, Clock, ChevronLeft, ChevronRight, ChevronDown, SlidersHorizontal, AlertCircle, Loader2, CreditCard, Phone, Luggage, Ticket, ArrowRight } from 'lucide-react';
 import {
@@ -22,6 +26,13 @@ import {
 } from './api';
 import SeatSelection from './SeatSelection';
 import { ReceiptCheckout } from './ReceiptCheckout';
+
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconUrl: markerIcon,
+  iconRetinaUrl: markerIcon2x,
+  shadowUrl: markerShadow,
+});
 
 const STATUS_LABELS = {
   SCHEDULED: { text: 'Zamanında', bg: '#dcfce7', color: '#15803d' },
@@ -55,12 +66,8 @@ const FAQ_ITEMS = [
     a: 'Türk Hava Yolları\'nda 20 kg, Pegasus ve AJet\'te 15 kg kayıtlı bagaj; hepsinde 8 kg kabin bagajı hakkı sunulmaktadır. Sefer detaylarında ve ödeme özetinde seçtiğiniz uçuşa ait güncel bagaj haklarını görüntüleyebilirsiniz.'
   },
   {
-    q: 'Bilet değişikliği veya iptal işlemlerini nasıl yapabilirim?',
-    a: 'Tarife kurallarına göre kalkış saatine en az 12 saat kala 7/24 Çağrı Merkezimiz (+90 850 123 45 67) üzerinden PNR kodunuzla bilet değişiklik veya iptal talebinizi iletebilirsiniz.'
-  },
-  {
-    q: 'Online check-in ne zaman açılır?',
-    a: 'Online check-in işlemleri uçuşunuzun planlanan kalkış saatinden 24 saat önce açılır ve kalkışa 90 dakika kalana kadar devam eder.'
+    q: 'Bilet iptal işlemlerini nasıl yapabilirim?',
+    a: 'Biletinizi uçuşun kalkış saatine kadar iptal edebilirsiniz. İptal edilen koltuk yeniden satışa açılır.'
   }
 ];
 
@@ -123,11 +130,9 @@ export default function App() {
   const latestSeatIdRef = useRef(null);
 
   const [activeTab, setActiveTab] = useState('search');
-  const [tripType, setTripType] = useState('oneWay');
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
   const [departureDate, setDepartureDate] = useState(tomorrowStr);
-  const [returnDate, setReturnDate] = useState(getLocalDateString(3));
   const [airports, setAirports] = useState([]);
   const [routes, setRoutes] = useState([]);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -215,8 +220,6 @@ export default function App() {
       origin,
       destination,
       departureDate,
-      returnDate,
-      tripType,
       selectedFlight,
     };
 
@@ -246,8 +249,6 @@ export default function App() {
     origin,
     destination,
     departureDate,
-    returnDate,
-    tripType,
   ]);
 
   useEffect(() => {
@@ -281,8 +282,6 @@ export default function App() {
       if (state.origin !== undefined) setOrigin(state.origin);
       if (state.destination !== undefined) setDestination(state.destination);
       if (state.departureDate) setDepartureDate(state.departureDate);
-      if (state.returnDate) setReturnDate(state.returnDate);
-      if (state.tripType) setTripType(state.tripType);
       setSelectedFlight(state.selectedFlight || null);
       setPendingOrder(null);
       setBookingSummary(null);
@@ -490,7 +489,6 @@ export default function App() {
   const handleStripDateSelect = (newDate) => {
     if (newDate < todayStr) return;
     setDepartureDate(newDate);
-    if (returnDate < newDate) setReturnDate(getLocalDateString(2, newDate));
     executeSearch(newDate, origin, destination, false);
   };
 
@@ -847,7 +845,6 @@ export default function App() {
           {[
             { id: 'search', label: 'Uçuş Arama', icon: Search },
             { id: 'pnr', label: 'Rezervasyonlarım (PNR)', icon: BookmarkCheck },
-            { id: 'checkin', label: 'Online Check-in', icon: CheckCircle2 },
             { id: 'support', label: 'Destek & İletişim', icon: PhoneCall },
           ].map(tab => {
             const Icon = tab.icon;
@@ -1282,52 +1279,7 @@ export default function App() {
                   marginBottom: '28px', 
                   border: '1px solid #e2e8f0' 
                 }}>
-                  <div style={{ display: 'inline-flex', gap: '4px', backgroundColor: '#f1f5f9', padding: '4px', borderRadius: '14px', marginBottom: '22px' }}>
-                    <button
-                      type="button"
-                      onClick={() => setTripType('oneWay')}
-                      style={{
-                        padding: '8px 20px',
-                        borderRadius: '10px',
-                        border: 'none',
-                        background: tripType === 'oneWay' ? '#ffffff' : 'transparent',
-                        color: tripType === 'oneWay' ? '#2563eb' : '#64748b',
-                        fontWeight: '700',
-                        fontSize: '13px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        boxShadow: tripType === 'oneWay' ? '0 2px 8px rgba(0,0,0,0.06)' : 'none',
-                        transition: 'all 0.2s ease'
-                      }}
-                    >
-                      <Plane size={15} /> Tek Yön
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTripType('roundTrip')}
-                      style={{
-                        padding: '8px 20px',
-                        borderRadius: '10px',
-                        border: 'none',
-                        background: tripType === 'roundTrip' ? '#ffffff' : 'transparent',
-                        color: tripType === 'roundTrip' ? '#2563eb' : '#64748b',
-                        fontWeight: '700',
-                        fontSize: '13px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        boxShadow: tripType === 'roundTrip' ? '0 2px 8px rgba(0,0,0,0.06)' : 'none',
-                        transition: 'all 0.2s ease'
-                      }}
-                    >
-                      <ArrowRightLeft size={15} /> Gidiş - Dönüş
-                    </button>
-                  </div>
-
-                  <form onSubmit={handleSearch} style={{ display: 'grid', gridTemplateColumns: tripType === 'roundTrip' ? '1fr auto 1fr 1fr 1fr auto' : '1fr auto 1fr 1fr auto', gap: '12px', alignItems: 'center' }}>
+                  <form onSubmit={handleSearch} style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr 1fr auto', gap: '12px', alignItems: 'center' }}>
                     <div style={{ backgroundColor: '#f8fafc', padding: '12px 16px', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: '800', color: '#64748b', letterSpacing: '0.5px', marginBottom: '4px' }}>
                         <MapPin size={13} color="#2563eb" /> KALKIŞ NOKTASI
@@ -1387,28 +1339,11 @@ export default function App() {
                         min={todayStr}
                         value={departureDate}
                         onChange={(e) => {
-                          const val = e.target.value;
-                          setDepartureDate(val);
-                          if (returnDate < val) setReturnDate(getLocalDateString(2, val));
+                          setDepartureDate(e.target.value);
                         }}
                         style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
                       />
                     </div>
-
-                    {tripType === 'roundTrip' && (
-                      <div style={{ backgroundColor: '#f8fafc', padding: '12px 16px', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: '800', color: '#64748b', letterSpacing: '0.5px', marginBottom: '4px' }}>
-                          <Calendar size={13} color="#ec4899" /> DÖNÜŞ TARİHİ
-                        </label>
-                        <input
-                          type="date"
-                          min={departureDate || todayStr}
-                          value={returnDate}
-                          onChange={(e) => setReturnDate(e.target.value)}
-                          style={{ width: '100%', border: 'none', backgroundColor: 'transparent', fontSize: '14px', color: '#0f172a', fontWeight: '700', outline: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
-                        />
-                      </div>
-                    )}
 
                     <button type="submit" style={{ 
                       background: 'linear-gradient(135deg, #2563eb 0%, #0284c7 100%)', 
@@ -2103,20 +2038,6 @@ export default function App() {
         </main>
       )}
 
-      {/* CHECK-IN SEKMESİ */}
-      {activeTab === 'checkin' && (
-        <main style={{ maxWidth: '900px', margin: '60px auto', padding: '0 20px' }}>
-          <div style={{ backgroundColor: '#ffffff', padding: '48px', borderRadius: '24px', border: '1px solid #e2e8f0', boxShadow: '0 20px 40px rgba(0,0,0,0.05)', textAlign: 'center' }}>
-            <CheckCircle2 size={56} color="#2563eb" style={{ marginBottom: '20px' }} />
-            <h2 style={{ margin: '0 0 14px 0', fontSize: '28px', fontWeight: '800', color: '#0f172a' }}>Online Check-in Portalı</h2>
-            <p style={{ color: '#475569', fontSize: '16px', lineHeight: '1.6', marginBottom: '32px' }}>Uçuşunuza 24 saat kala online check-in yapabilir, biniş kartınızı mobil cihazınıza indirebilirsiniz.</p>
-            <div style={{ backgroundColor: '#eff6ff', padding: '24px', borderRadius: '18px', color: '#1e40af', border: '1px solid #bfdbfe', fontSize: '15px', fontWeight: '600' }}>
-              Bilet satın alma adımını tamamladıktan sonra size verilen 6 haneli PNR kodu ile uçuşunuza check-in yapabilirsiniz.
-            </div>
-          </div>
-        </main>
-      )}
-
       {/* DESTEK SEKMESİ */}
       {activeTab === 'support' && (
         <main style={{ maxWidth: '900px', margin: '60px auto', padding: '0 20px' }}>
@@ -2152,7 +2073,7 @@ export default function App() {
                     <HelpCircle color="#2563eb" size={28} style={{ flexShrink: 0 }} />
                     <div>
                       <h4 style={{ margin: 0, fontSize: '18px', fontWeight: '700', color: '#0f172a' }}>Sıkça Sorulan Sorular</h4>
-                      <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '15px' }}>Bilet değişikliği, bagaj hakları ve rezervasyon kuralları.</p>
+                      <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '15px' }}>Bilet iptali, bagaj hakları ve rezervasyon kuralları.</p>
                     </div>
                   </div>
                   <ChevronDown
@@ -2240,7 +2161,6 @@ export default function App() {
             <h4 style={{ color: 'white', fontSize: '15px', marginBottom: '16px' }}>Hızlı Bağlantılar</h4>
             <div style={{ display: 'grid', gap: '10px', fontSize: '13px' }}>
               <span>Uçuş Seferleri</span>
-              <span>Online Check-in</span>
               <span>PNR Sorgulama</span>
             </div>
           </div>

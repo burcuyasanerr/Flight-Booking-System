@@ -431,12 +431,12 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
                       <div key={row.rowNumber}>
                         {rIdx === 0 && row.isBusinessRow && (
                           <div style={{ textAlign: 'center', fontSize: '10px', fontWeight: '800', color: '#b45309', backgroundColor: '#fef3c7', padding: '5px 8px', borderRadius: '8px', marginBottom: '8px', letterSpacing: '1px' }}>
-                            BUSINESS FLIGHT
+                            BUSINESS KABİN
                           </div>
                         )}
                         {showEconomyDivider && (
                           <div style={{ textAlign: 'center', fontSize: '10px', fontWeight: '800', color: '#1d4ed8', backgroundColor: '#dbeafe', padding: '5px 8px', borderRadius: '8px', margin: '6px 0 8px 0', letterSpacing: '1px' }}>
-                            ECONOMY FLIGHT
+                            EKONOMİ KABİN
                           </div>
                         )}
 
