@@ -6,6 +6,7 @@ import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
 import { Plane, Search, Calendar, User, CheckCircle2, BookmarkCheck, PhoneCall, HelpCircle, Compass, ShieldCheck, Route, ArrowRightLeft, MapPin, LogIn, X, Lock, Mail, UserCheck, LogOut, Clock, ChevronLeft, ChevronRight, ChevronDown, SlidersHorizontal, AlertCircle, Loader2, CreditCard, Phone, Luggage, Ticket, ArrowRight } from 'lucide-react';
 import {
+  cancelBooking,
   clearAuthToken,
   createBooking,
   getAirports,
@@ -14,6 +15,7 @@ import {
   getDailyPrices,
   getErrorMessage,
   getMe,
+  getMyBookings,
   getRoutes,
   getSessionId,
   getTicketPdfUrl,
@@ -173,6 +175,12 @@ export default function App() {
   const [pnrError, setPnrError] = useState('');
   const [isPnrLoading, setIsPnrLoading] = useState(false);
 
+  // Biletlerim State
+  const [myBookings, setMyBookings] = useState([]);
+  const [isMyBookingsLoading, setIsMyBookingsLoading] = useState(false);
+  const [myBookingsError, setMyBookingsError] = useState('');
+  const [cancellingPnr, setCancellingPnr] = useState(null);
+
   // Destek & SSS State
   const [isFaqOpen, setIsFaqOpen] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState(0);
@@ -196,26 +204,23 @@ export default function App() {
 
   // Tarayıcı Geri / İleri (History API) Senkronizasyonu
   useEffect(() => {
-    const view = isAuthOpen
-      ? 'auth'
-      : activeTab !== 'search'
-        ? activeTab
-        : pendingOrder
-          ? 'payment'
-          : bookingSummary
-            ? 'confirmed'
-            : selectedFlight
-              ? 'seats'
-              : hasSearched
-                ? 'results'
-                : 'home';
+    const view = activeTab !== 'search'
+      ? activeTab
+      : pendingOrder
+        ? 'payment'
+        : bookingSummary
+          ? 'confirmed'
+          : selectedFlight
+            ? 'seats'
+            : hasSearched
+              ? 'results'
+              : 'home';
 
     const stepKey = `${view}:${selectedFlight?.flight_id || ''}:${pendingOrder?.seatId || ''}:${bookingSummary?.pnr || ''}`;
 
     const snapshot = {
       skywingsNav: true,
       activeTab,
-      isAuthOpen,
       hasSearched,
       origin,
       destination,
@@ -241,7 +246,6 @@ export default function App() {
     }
   }, [
     activeTab,
-    isAuthOpen,
     hasSearched,
     selectedFlight,
     pendingOrder,
@@ -277,7 +281,7 @@ export default function App() {
       }
 
       setActiveTab(state.activeTab || 'search');
-      setIsAuthOpen(Boolean(state.isAuthOpen));
+      setIsAuthOpen(false);
       setHasSearched(Boolean(state.hasSearched));
       if (state.origin !== undefined) setOrigin(state.origin);
       if (state.destination !== undefined) setDestination(state.destination);
@@ -310,12 +314,34 @@ export default function App() {
     setPassengerPhone((prev) => prev || u.phone || '');
   };
 
+  const loadMyBookings = useCallback(async () => {
+    if (!getAuthToken()) return;
+    setIsMyBookingsLoading(true);
+    setMyBookingsError('');
+    try {
+      const data = await getMyBookings();
+      setMyBookings(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setMyBookingsError(getErrorMessage(error, 'Biletleriniz yüklenemedi.'));
+    } finally {
+      setIsMyBookingsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'my-bookings' && user) {
+      loadMyBookings();
+    }
+  }, [activeTab, user, loadMyBookings]);
+
   useEffect(() => {
     let active = true;
 
     setOnUnauthorized(() => {
       if (!active) return;
       setUser(null);
+      setMyBookings([]);
+      setMyBookingsError('');
       setAuthError('Oturum süreniz doldu. Lütfen tekrar giriş yapınız.');
       setIsAuthOpen(true);
     });
@@ -397,6 +423,9 @@ export default function App() {
     if (chosenSeat?.id) await releaseSeat(chosenSeat.id).catch(() => {});
     clearAuthToken();
     setUser(null);
+    setMyBookings([]);
+    setMyBookingsError('');
+    if (activeTab === 'my-bookings') setActiveTab('search');
     setPendingOrder(null);
     setChosenSeat(null);
     setSelectedFlight(null);
@@ -407,6 +436,20 @@ export default function App() {
     setPassengerPhone('');
     setPassengerIdentity('');
     setErrorMessage('');
+  };
+
+  const handleCancelMyBooking = async (pnrCode) => {
+    if (!window.confirm('Emin misiniz? Bu bileti iptal etmek istediğinizden emin misiniz?')) return;
+    setCancellingPnr(pnrCode);
+    setMyBookingsError('');
+    try {
+      await cancelBooking(pnrCode);
+      await loadMyBookings();
+    } catch (error) {
+      setMyBookingsError(getErrorMessage(error, 'Bilet iptal edilirken bir hata oluştu.'));
+    } finally {
+      setCancellingPnr(null);
+    }
   };
 
   const handleSwapLocations = () => {
@@ -844,6 +887,7 @@ export default function App() {
         <nav style={{ display: 'flex', gap: '8px', height: '100%', alignItems: 'center' }}>
           {[
             { id: 'search', label: 'Uçuş Arama', icon: Search },
+            ...(user ? [{ id: 'my-bookings', label: 'Biletlerim', icon: Ticket }] : []),
             { id: 'pnr', label: 'Rezervasyonlarım (PNR)', icon: BookmarkCheck },
             { id: 'support', label: 'Destek & İletişim', icon: PhoneCall },
           ].map(tab => {
@@ -1744,6 +1788,7 @@ export default function App() {
                       flight={selectedFlight} 
                       onSeatSelect={handleSeatChosen}
                       keepLockOnUnmount={true}
+                      pausePolling={Boolean(pendingOrder || bookingSummary)}
                     />
 
                     {chosenSeat && (
@@ -1976,6 +2021,107 @@ export default function App() {
             </div>
           </main>
         </>
+      )}
+
+      {/* BİLETLERİM SEKMESİ */}
+      {activeTab === 'my-bookings' && user && (
+        <main style={{ maxWidth: '960px', margin: '60px auto', padding: '0 20px' }}>
+          <div style={{ backgroundColor: '#ffffff', padding: '48px', borderRadius: '24px', border: '1px solid #e2e8f0', boxShadow: '0 20px 40px rgba(0,0,0,0.05)' }}>
+            <h2 style={{ margin: '0 0 10px 0', fontSize: '26px', fontWeight: '800', color: '#0f172a' }}>Biletlerim</h2>
+            <p style={{ color: '#64748b', fontSize: '15px', marginBottom: '28px' }}>Hesabınızla oluşturduğunuz tüm uçak biletlerini görüntüleyebilir, PDF olarak indirebilir veya onaylı biletlerinizi iptal edebilirsiniz.</p>
+            <ErrorBanner message={myBookingsError} />
+            {isMyBookingsLoading ? (
+              <LoadingSpinner text="Biletleriniz yükleniyor..." />
+            ) : myBookings.length === 0 ? (
+              <div style={{ backgroundColor: '#f8fafc', padding: '40px', borderRadius: '18px', border: '1px solid #e2e8f0', textAlign: 'center', color: '#64748b', fontSize: '15px', fontWeight: '600' }}>
+                Henüz biletiniz yok
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gap: '18px' }}>
+                {myBookings.map((b) => {
+                  const statusUpper = String(b.booking_status || '').toUpperCase();
+                  const isConfirmed = statusUpper === 'CONFIRMED';
+                  const isCancelled = statusUpper === 'CANCELLED';
+                  return (
+                    <div
+                      key={b.pnr_code}
+                      style={{
+                        backgroundColor: '#f8fafc',
+                        padding: '24px',
+                        borderRadius: '18px',
+                        border: '1px solid #e2e8f0',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '20px'
+                      }}
+                    >
+                      <div style={{ display: 'grid', gap: '8px', fontSize: '14px', color: '#1e293b', flex: 1, minWidth: '260px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <span style={{ backgroundColor: '#eff6ff', color: '#2563eb', padding: '4px 10px', borderRadius: '8px', fontSize: '13px', fontWeight: '800', letterSpacing: '0.8px' }}>
+                            PNR: {b.pnr_code}
+                          </span>
+                          <span style={{
+                            backgroundColor: isCancelled ? '#fee2e2' : '#dcfce7',
+                            color: isCancelled ? '#b91c1c' : '#15803d',
+                            padding: '4px 10px',
+                            borderRadius: '8px',
+                            fontSize: '12px',
+                            fontWeight: '700'
+                          }}>
+                            {isCancelled ? 'İptal Edildi' : isConfirmed ? 'Onaylandı' : b.booking_status}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '17px', fontWeight: '800', color: '#0f172a' }}>
+                          {b.airline_name} · {b.flight_number} ({b.departure_city} ➔ {b.arrival_city})
+                        </div>
+                        <div style={{ color: '#475569' }}>
+                          <strong>Tarih:</strong> {new Date(b.departure_time).toLocaleString('tr-TR')}
+                        </div>
+                        <div style={{ color: '#475569' }}>
+                          <strong>Yolcu:</strong> {b.passenger_first_name} {b.passenger_last_name} • <strong>Koltuk:</strong> <span style={{ color: '#10b981', fontWeight: '700' }}>{b.seat_number}</span>
+                        </div>
+                        <div style={{ fontSize: '16px', fontWeight: '800', color: '#0f172a' }}>
+                          {Number(b.total_price).toLocaleString('tr-TR', { minimumFractionDigits: 2 })} TL
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                        <a
+                          href={getTicketPdfUrl(b.pnr_code, b.passenger_last_name)}
+                          style={{ backgroundColor: '#2563eb', color: 'white', padding: '12px 18px', borderRadius: '12px', fontWeight: '700', fontSize: '13px', textDecoration: 'none' }}
+                        >
+                          Bileti İndir (PDF)
+                        </a>
+                        {isConfirmed && (
+                          <button
+                            type="button"
+                            disabled={cancellingPnr === b.pnr_code}
+                            onClick={() => handleCancelMyBooking(b.pnr_code)}
+                            style={{
+                              backgroundColor: '#fef2f2',
+                              color: '#b91c1c',
+                              border: '1px solid #fecaca',
+                              padding: '12px 18px',
+                              borderRadius: '12px',
+                              fontWeight: '700',
+                              fontSize: '13px',
+                              cursor: cancellingPnr === b.pnr_code ? 'wait' : 'pointer',
+                              opacity: cancellingPnr === b.pnr_code ? 0.7 : 1
+                            }}
+                          >
+                            {cancellingPnr === b.pnr_code ? 'İptal Ediliyor...' : 'İptal Et'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </main>
       )}
 
       {/* PNR SEKMESİ */}

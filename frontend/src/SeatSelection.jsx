@@ -13,7 +13,7 @@ const calcSeatPrice = (basePrice, seat) => {
   return Number((Number(basePrice) * multiplier).toFixed(2));
 };
 
-export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount = false }) {
+export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount = false, pausePolling = false }) {
   const [seats, setSeats] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -96,14 +96,8 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
     };
     init();
 
-    // 10 saniyede bir otomatik yenileme
-    const refreshInterval = setInterval(() => {
-      if (active) loadSeats(true);
-    }, 10000);
-
     return () => {
       active = false;
-      clearInterval(refreshInterval);
       if (lockedSeatIdRef.current && !keepLockRef.current) {
         releaseSeat(lockedSeatIdRef.current).catch(() => {});
         lockedSeatIdRef.current = null;
@@ -111,6 +105,20 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flight?.flight_id]);
+
+  // 10 saniyede bir otomatik yenileme (ödeme/onay ekranında durur)
+  useEffect(() => {
+    if (pausePolling || !flight?.flight_id) return undefined;
+
+    const refreshInterval = setInterval(() => {
+      loadSeats(true);
+    }, 10000);
+
+    return () => {
+      clearInterval(refreshInterval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flight?.flight_id, pausePolling]);
 
   // Backend locked_until zamanına göre canlı kilit sayacı
   useEffect(() => {

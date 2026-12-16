@@ -159,3 +159,13 @@ export const getMe = async () => {
 };
 
 export default api;
+
+export const getMyBookings = async () => {
+  const response = await api.get('/bookings/my');
+  return response.data;
+};
+
+export const cancelBooking = async (pnr) => {
+  const response = await api.patch(`/bookings/pnr/${encodeURIComponent(pnr)}/cancel`);
+  return response.data;
+};
