@@ -23,6 +23,22 @@ from ticket_pdf.pdf_generator import generate_ticket_pdf, generate_ticket_pdf_by
 from ticket_pdf.pnr import generate_pnr, validate_pnr
 
 
+def _format_airport_display(city: Optional[str], airport: Optional[str]) -> str:
+    """
+    Havalimanı adı zaten şehir adıyla başlıyorsa şehri tekrarlamaz;
+    aksi hâlde 'Şehir (Havalimanı)' biçimini döndürür.
+    """
+    clean_city = (city or "").strip()
+    clean_airport = (airport or "").strip()
+    if not clean_city:
+        return clean_airport
+    if not clean_airport:
+        return clean_city
+    if tr_upper(clean_airport).startswith(tr_upper(clean_city)):
+        return clean_airport
+    return f"{clean_city} ({clean_airport})"
+
+
 class TicketService:
     """
     Biletleme ve PNR işlemlerini yöneten servis sınıfı.
@@ -210,9 +226,9 @@ class TicketService:
                 flight_number=f_number,
                 airline_name=airline_name,
                 origin_code=dep_code,
-                origin_name=f"{dep_city} ({dep_airport})",
+                origin_name=_format_airport_display(dep_city, dep_airport),
                 destination_code=arr_code,
-                destination_name=f"{arr_city} ({arr_airport})",
+                destination_name=_format_airport_display(arr_city, arr_airport),
                 departure_datetime=dep_time,
                 arrival_datetime=arr_time,
                 boarding_time=boarding_time,
