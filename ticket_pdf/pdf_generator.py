@@ -30,7 +30,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from ticket_pdf.models import FlightTicket, TicketStatus, tr_upper
+from ticket_pdf.models import FlightTicket, TicketStatus, format_price_tr, tr_upper
 
 
 # --- FONT YAPILANDIRMASI (TÜRKÇE KARAKTER VE ÇAPRAZ PLATFORM DESTEĞİ) ---
@@ -529,8 +529,7 @@ class TicketPDFBuilder:
         - İptal edilen bilette 'ÖDENDİ' ibaresi yer almaz.
         """
         t = self.ticket.ticket
-        currency = xml_escape(t.currency)
-        total_str = f"{t.total_price:,.2f} {currency}"
+        total_str = xml_escape(format_price_tr(t.total_price, t.currency))
         booking_date_str = t.booking_date.strftime("%d.%m.%Y %H:%M")
 
         if self.is_cancelled:

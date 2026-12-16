@@ -41,7 +41,7 @@ concurrency/
 ├── requirements.txt      # Bağımlılıklar (psycopg2-binary, pydantic, python-dotenv)
 ├── README.md             # Dokümantasyon
 └── tests/
-    └── test_concurrency.py # 10 adet birim ve çoklu iş parçacığı entegrasyon testi
+    └── test_concurrency.py # 12 adet birim ve çoklu iş parçacığı entegrasyon testi
 ```
 
 ---

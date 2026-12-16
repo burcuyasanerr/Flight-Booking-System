@@ -31,11 +31,13 @@ ticket_pdf/
 ├── pnr.py                # PNR kod algoritması ve güvenli alfabe
 ├── pdf_generator.py      # ReportLab tabanlı bilet ve biniş kartı PDF oluşturucu
 ├── service.py            # Backend için TicketService katmanı
+├── email_sender.py       # İsteğe bağlı SMTP ile PDF bilet e-posta gönderici
 ├── cli.py                # Komut satırı arayüzü (CLI aracı)
 ├── requirements.txt      # Bağımlılıklar (reportlab, qrcode, pillow, pydantic)
 ├── README.md             # Kullanım dokümantasyonu
 └── tests/
-    └── test_ticket_pdf.py # 10 adet birim ve PDF içerik doğrulama testi
+    ├── test_ticket_pdf.py   # 13 adet birim, PDF içerik ve canlı DB doğrulama testi
+    └── test_email_sender.py # 5 adet SMTP ve arka plan e-posta gönderim testi (toplam 18 test)
 ```
 
 ---

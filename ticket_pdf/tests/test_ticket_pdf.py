@@ -185,7 +185,7 @@ class TestPDFGenerationAdvanced(unittest.TestCase):
 
         self.assertIn("FATMA ZEHRA NURAY", page_text)
         self.assertIn("KARAOSMANOĞLULLARI", page_text)
-        self.assertIn("1,200.00 TRY", page_text)
+        self.assertIn("1.200,00 TL", page_text)
 
 
 class _FakeCursor:

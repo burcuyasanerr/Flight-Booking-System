@@ -110,12 +110,24 @@ Tüm test paketleri `flight_booking_test` adında izole bir test veritabanı kur
 - `concurrency/tests`: **12/12** test başarılı (modeller, optimistic/pessimistic kilitleme, süre uzatma, süresi dolmuş kilit temizliği, oturum limiti, atomik satın alma, 6 ve 20 eşzamanlı kullanıcı yarış testi, çoklu uçuş testi).
 - `backend/tests`: **80/80** test başarılı (kimlik doğrulama, uçuş arama, Çukurova Havalimanı `COV` kontrolü, günlük fiyat şeridi, rotalar, koltuk kilitleme, satın alma, satın alma sonrası arka plan PDF e-postası, PNR sorgu sınırı, PDF indirme, iptal).
 - **Toplam:** **110/110** test başarılı.
+- **GitHub Actions CI (`.github/workflows/test.yml`):** Her `push` ve `pull_request` üzerinde PostgreSQL 17 ile tüm Python test paketlerini (`110/110`) ve `frontend/` altında `npm ci`, `npm run lint`, `npm run build` adımlarını otomatik çalıştırır.
 
 ---
 
 ## 7. Ekran Görüntüleri ve Demo Videosu Senaryosu
 
-> **Not:** Arayüz son ekranları tamamlandığında ekran görüntüleri bu klasöre (`docs/rapor/images/`) eklenecektir.
+### Ekran Görüntüleri ve Çıktılar
+
+> **Not:** Web arayüzünün son ekran görüntüleri tamamlandığında bu klasöre (`docs/rapor/images/`) eklenecektir.
+
+#### 1. Elektronik Uçuş Bileti ve Biniş Kartı PDF Çıktısı (`TK19AB`)
+![Örnek Elektronik Uçuş Bileti PDF](images/bilet-pdf-ornek.png)
+
+#### 2. Eşzamanlılık Yarış Koşulu Simülasyonu (20 Kullanıcı)
+![20 Kullanıcılı Concurrency Simülasyonu](images/concurrency-simulasyon.png)
+
+#### 3. Otomatik Test Çıktıları (`110 / 110` Başarılı)
+![Otomatik Test Paketleri Çıktısı](images/otomatik-test-ciktilari.png)
 
 ### Önerilen 2–3 Dakikalık Demo Videosu Akışı
 1. **Uçuş Arama ve Harita (0:00–0:35):** İstanbul → Ankara ve yarının tarihi seçilir; uçuşlar ve Leaflet haritası üzerindeki güzergâh gösterilir.

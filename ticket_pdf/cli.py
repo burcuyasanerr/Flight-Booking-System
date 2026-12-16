@@ -24,14 +24,23 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-from ticket_pdf.models import CabinClass, TicketStatus
+from ticket_pdf.models import CabinClass, TicketStatus, format_price_tr
 from ticket_pdf.pnr import generate_pnr, generate_unique_pnrs, validate_pnr
 from ticket_pdf.service import TicketService
 
 
 def sanitize_filename(filename: str) -> str:
-    """Madde 29: Dosya adındaki geçersiz karakterleri (/ \ : * ? " < > |) temizler."""
+    r"""Madde 29: Dosya adındaki geçersiz karakterleri (/ \ : * ? " < > |) temizler."""
     return re.sub(r'[\\/*?:"<>|]', "_", filename).strip()
+
+
+def sanitize_output_path(output_path: str) -> str:
+    """Klasör yolunu koruyarak yalnızca çıktı dosya adını temizler."""
+    path = Path(output_path)
+    clean_name = sanitize_filename(path.name) or "ticket.pdf"
+    if path.parent == Path("."):
+        return clean_name
+    return str(path.parent / clean_name)
 
 
 def run_demo(output_path: str = "demo_ticket.pdf"):
@@ -70,7 +79,7 @@ def run_demo(output_path: str = "demo_ticket.pdf"):
         phone="+90 532 000 0000",
     )
 
-    clean_out = sanitize_filename(output_path)
+    clean_out = sanitize_output_path(output_path)
     pdf_path = TicketService.issue_ticket_pdf(ticket, output_path=clean_out)
     file_size_kb = Path(pdf_path).stat().st_size / 1024
 
@@ -79,7 +88,7 @@ def run_demo(output_path: str = "demo_ticket.pdf"):
     print(f"    - Güzergah: {ticket.flight.origin_code} -> {ticket.flight.destination_code}")
     print(f"    - Uçuş No: {ticket.flight.flight_number}")
     print(f"    - Koltuk: {ticket.ticket.seat_number} ({ticket.ticket.cabin_class.display_name})")
-    print(f"    - Toplam Tutar: {ticket.ticket.total_price:,.2f} {ticket.ticket.currency}")
+    print(f"    - Toplam Tutar: {format_price_tr(ticket.ticket.total_price, ticket.ticket.currency)}")
     print(f"    - PDF Dosyası: {pdf_path} ({file_size_kb:.1f} KB)")
     print("=" * 60)
 
@@ -127,7 +136,7 @@ def main():
 
     if args.pnr:
         default_out = f"ticket_{args.pnr.upper()}.pdf"
-        out = sanitize_filename(args.output or default_out)
+        out = sanitize_output_path(args.output) if args.output else sanitize_filename(default_out)
         print(f"[*] Veritabanından PNR '{args.pnr.upper()}' sorgulanıyor...")
         pdf_path = TicketService.issue_pdf_from_db(args.pnr, last_name=args.last_name, output_path=out)
         if not pdf_path:
@@ -145,7 +154,7 @@ def main():
 
     if args.name and args.surname:
         raw_name = f"ticket_{args.name}_{args.seat}.pdf"
-        out = sanitize_filename(args.output or raw_name)
+        out = sanitize_output_path(args.output) if args.output else sanitize_filename(raw_name)
         dep = datetime.now() + timedelta(days=3, hours=4)
         arr = dep + timedelta(hours=1, minutes=20)
         ticket = TicketService.create_ticket(
