@@ -52,7 +52,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Bagaj hakkım ne kadardır?',
-    a: 'Standart uçuşlarımızda 15 kg kayıtlı bagaj ve 8 kg kabin bagajı hakkı sunulmaktadır. Sefer detaylarında ve ödeme özetinde seçtiğiniz uçuşa ait güncel bagaj haklarını görüntüleyebilirsiniz.'
+    a: 'Türk Hava Yolları\'nda 20 kg, Pegasus ve AJet\'te 15 kg kayıtlı bagaj; hepsinde 8 kg kabin bagajı hakkı sunulmaktadır. Sefer detaylarında ve ödeme özetinde seçtiğiniz uçuşa ait güncel bagaj haklarını görüntüleyebilirsiniz.'
   },
   {
     q: 'Bilet değişikliği veya iptal işlemlerini nasıl yapabilirim?',
@@ -218,8 +218,6 @@ export default function App() {
       returnDate,
       tripType,
       selectedFlight,
-      pendingOrder,
-      bookingSummary,
     };
 
     if (!lastStepKeyRef.current) {
@@ -286,11 +284,11 @@ export default function App() {
       if (state.returnDate) setReturnDate(state.returnDate);
       if (state.tripType) setTripType(state.tripType);
       setSelectedFlight(state.selectedFlight || null);
-      setPendingOrder(state.pendingOrder || null);
-      setBookingSummary(state.bookingSummary || null);
+      setPendingOrder(null);
+      setBookingSummary(null);
       setErrorMessage('');
 
-      if (state.selectedFlight && !state.pendingOrder && !state.bookingSummary) {
+      if (state.selectedFlight) {
         setTimeout(() => {
           seatSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 120);
