@@ -53,10 +53,13 @@ Kullanıcı kayıt olup giriş yapar, kalkış-varış havalimanı ve tarih seç
 | Koltuk haritası ve kilitleme API | ✅ | `backend/` |
 | PNR sorgulama ve PDF indirme API | ✅ | `backend/` |
 | Bilet satın alma, biletlerim, iptal API | ✅ | `backend/` |
-| Arayüz (arama, koltuk seçimi, ödeme) | 🚧 | Arama, koltuk seçimi/kilitleme ve PNR sorgusu API'ye bağlı; giriş, ödeme, biletlerim ekranları ve PNR sorgusuna soyad alanı bekliyor |
+| Arayüz (giriş/kayıt, arama, koltuk seçimi, satın alma, PNR sorgusu) | ✅ | `frontend/` (tamamı API'ye bağlı, bilet PDF'i indirilebiliyor) |
+| Biletlerim ve bilet iptali ekranı | 🚧 | API hazır, arayüz sayfası yapılıyor |
 | Harita görselleştirme | ✅ | `frontend/` (havalimanları ve rotalar API'den) |
 | Koltuk kilitleme (concurrency) | ✅ | `concurrency/` |
 | PNR üretimi ve PDF bilet | ✅ | `ticket_pdf/` |
+| Biletin e-postayla gönderilmesi | ✅ | İsteğe bağlı; `.env` içinde `SMTP_ENABLED=true` ile açılır |
+| Otomatik testler ve CI | ✅ | 110 test, GitHub Actions |
 
 ---
 
