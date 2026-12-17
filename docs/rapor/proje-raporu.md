@@ -13,7 +13,12 @@ Kullanıcının kalkış–varış noktası ve tarih seçerek uçuş aradığı,
 2. **Harita Görselleştirme (2. Üye):** Leaflet + OpenStreetMap ile havalimanları ve uçuş güzergâhlarının harita üzerinde çizilmesi.
 3. **Koltuk Seçimi & Concurrency Yönetimi (3. Üye):** Aynı anda aynı koltuğa tıklayan kullanıcılardan yalnızca birinin koltuğu alabilmesi; diğerlerinin `409 Conflict` uyarısı alması.
 4. **Bilet Satın Alma & PNR + PDF Çıktısı (3. Üye):** Ödeme onayında tek transaction içinde 6 haneli PNR üretilmesi (`0/O/1/I` hariç), Türkçe karakter + QR kod + Code128 barkod destekli A4 PDF bilet indirilmesi ve isteğe bağlı olarak satın alma sonrası bilet PDF'inin arka planda e-postayla gönderilmesi.
-5. **Ek Özellikler (Tamamlanan Backend):** Kullanıcı kayıt/giriş (`bcrypt` + JWT), "Biletlerim", PNR + soyad ile bilet sorgulama (hatalı deneme sınırlı) ve bilet iptali.
+5. **Ek Özellikler (Tamamlanan Backend & Frontend):** Kullanıcı kayıt/giriş (`bcrypt` + JWT), "Biletlerim", PNR + soyad ile bilet sorgulama (hatalı deneme sınırlı) ve bilet iptali.
+
+### Bilinçli Kapsam Sınırları
+- **Tek yön ve tek yolcu / tek koltuk rezervasyonu:** Her satın alma işlemi bir yolcu ve tek bir koltuk için benzersiz bir PNR kaydı oluşturur; çoklu yolcu/aynı PNR altında birden fazla koltuk ve gidiş–dönüş paketleme ders kapsamı dışında bırakılmıştır.
+- **Havayolu bazlı bagaj hakkı:** Kayıtlı bagaj (`checked_baggage_kg`) ve kabin bagajı (`cabin_baggage_kg`) değerleri `airlines` tablosunda havayolu bazında tutulur; Business ve Economy sınıfları için ayrı bagaj kademeleri veya esnek tarife paketleri (Standart/Flex/Premium) bu prototip kapsamına dahil edilmemiştir.
+- **Simüle ödeme adımı:** Ödeme ekranı gerçek bir banka/POS entegrasyonu yerine uygulama içi doğrulama ve termal makbuz onayı olarak kurgulanmıştır.
 
 ---
 

@@ -1,8 +1,7 @@
 """
 API'nin istek ve cevap modelleri.
 
-Alan adları veritabanındaki kolonlar ve `v_flight_search` view'ı ile aynıdır;
-frontend'deki `mock.js` de aynı yapıyı kullanır.
+Alan adları veritabanındaki kolonlar ve `v_flight_search` view'ı ile aynıdır.
 """
 
 from datetime import date as date_type, datetime
