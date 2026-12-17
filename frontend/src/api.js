@@ -143,6 +143,16 @@ export const getTicketPdfUrl = (pnr, lastName) => {
   return `${API_BASE_URL}/bookings/pnr/${encodeURIComponent(pnr)}/pdf${query}`;
 };
 
+export const getMyBookings = async () => {
+  const response = await api.get('/bookings/me');
+  return response.data;
+};
+
+export const cancelBooking = async (pnr) => {
+  const response = await api.post(`/bookings/pnr/${encodeURIComponent(pnr)}/cancel`);
+  return response.data;
+};
+
 export const loginUser = async (credentials) => {
   const response = await api.post('/auth/login', credentials);
   return response.data;
