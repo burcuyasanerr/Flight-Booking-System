@@ -286,7 +286,8 @@ export default function App() {
         setChosenSeat(null);
       }
 
-      setActiveTab(state.activeTab || 'search');
+      const nextTab = state.activeTab || 'search';
+      setActiveTab(nextTab === 'my-bookings' && !getAuthToken() ? 'search' : nextTab);
       setIsAuthOpen(false);
       setHasSearched(Boolean(state.hasSearched));
       if (state.origin !== undefined) setOrigin(state.origin);
@@ -334,7 +335,7 @@ export default function App() {
     }
   }, []);
 
- useEffect(() => {
+  useEffect(() => {
     if (activeTab !== 'my-bookings' || !user || !getAuthToken()) return undefined;
     let active = true;
 
