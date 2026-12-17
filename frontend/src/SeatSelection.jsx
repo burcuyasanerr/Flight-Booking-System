@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plane, Sparkles, Clock, ShieldCheck, CheckCircle2, Info, AlertCircle, Loader2, X } from 'lucide-react';
+import { Plane, Sparkles, Clock, ShieldCheck, CheckCircle2, Info, AlertCircle, Loader2, X, Lock } from 'lucide-react';
 import { getErrorMessage, getSeatsByFlightId, lockSeat, releaseSeat } from './api';
 
 const calcRemainingSeconds = (lockedUntilIso) => {
@@ -13,7 +13,7 @@ const calcSeatPrice = (basePrice, seat) => {
   return Number((Number(basePrice) * multiplier).toFixed(2));
 };
 
-export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount = false }) {
+export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount = false, pausePolling = false }) {
   const [seats, setSeats] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -96,14 +96,8 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
     };
     init();
 
-    // 10 saniyede bir otomatik yenileme
-    const refreshInterval = setInterval(() => {
-      if (active) loadSeats(true);
-    }, 10000);
-
     return () => {
       active = false;
-      clearInterval(refreshInterval);
       if (lockedSeatIdRef.current && !keepLockRef.current) {
         releaseSeat(lockedSeatIdRef.current).catch(() => {});
         lockedSeatIdRef.current = null;
@@ -111,6 +105,20 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flight?.flight_id]);
+
+  // 10 saniyede bir otomatik yenileme (ödeme/onay ekranında durur)
+  useEffect(() => {
+    if (pausePolling || !flight?.flight_id) return undefined;
+
+    const refreshInterval = setInterval(() => {
+      loadSeats(true);
+    }, 10000);
+
+    return () => {
+      clearInterval(refreshInterval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flight?.flight_id, pausePolling]);
 
   // Backend locked_until zamanına göre canlı kilit sayacı
   useEffect(() => {
@@ -348,8 +356,16 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
           Seçili Koltuğunuz
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: '600', color: '#94a3b8' }}>
-          <span style={{ width: '18px', height: '18px', borderRadius: '6px', backgroundColor: '#334155', display: 'inline-block', border: '1px solid #475569' }} />
-          Dolu / Kilitli
+          <span style={{ width: '18px', height: '18px', borderRadius: '6px', backgroundColor: '#e2e8f0', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #cbd5e1', color: '#64748b' }}>
+            <X size={11} strokeWidth={3} />
+          </span>
+          Satılmış (Dolu)
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: '600', color: '#fbbf24' }}>
+          <span style={{ width: '18px', height: '18px', borderRadius: '6px', backgroundColor: '#fef3c7', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #f59e0b', color: '#d97706' }}>
+            <Lock size={10} strokeWidth={2.5} />
+          </span>
+          Geçici Kilitli
         </div>
       </div>
 
@@ -431,12 +447,12 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
                       <div key={row.rowNumber}>
                         {rIdx === 0 && row.isBusinessRow && (
                           <div style={{ textAlign: 'center', fontSize: '10px', fontWeight: '800', color: '#b45309', backgroundColor: '#fef3c7', padding: '5px 8px', borderRadius: '8px', marginBottom: '8px', letterSpacing: '1px' }}>
-                            BUSINESS FLIGHT
+                            BUSINESS KABİN
                           </div>
                         )}
                         {showEconomyDivider && (
                           <div style={{ textAlign: 'center', fontSize: '10px', fontWeight: '800', color: '#1d4ed8', backgroundColor: '#dbeafe', padding: '5px 8px', borderRadius: '8px', margin: '6px 0 8px 0', letterSpacing: '1px' }}>
-                            ECONOMY FLIGHT
+                            EKONOMİ KABİN
                           </div>
                         )}
 
@@ -620,7 +636,7 @@ export default function SeatSelection({ flight, onSeatSelect, keepLockOnUnmount 
 function SeatButton({ seat, isSelected, isLocking, onClick }) {
   const status = String(seat.status || '').toUpperCase();
   const isOccupied = seat.is_booked || status === 'BOOKED' || status === 'OCCUPIED';
-  const isLockedByOther = status === 'LOCKED' && !isSelected;
+  const isLockedByOther = !isOccupied && status === 'LOCKED' && !isSelected;
   const isDisabled = isOccupied || isLockedByOther || isLocking;
   const isBusiness = String(seat.seat_class || '').toUpperCase() === 'BUSINESS';
 
@@ -635,10 +651,15 @@ function SeatButton({ seat, isSelected, isLocking, onClick }) {
     bg = 'linear-gradient(180deg, #10b981 0%, #059669 100%)';
     border = '2px solid #a7f3d0';
     shadow = '0 0 0 3px rgba(16, 185, 129, 0.35)';
-  } else if (isOccupied || isLockedByOther) {
+  } else if (isOccupied) {
     bg = '#e2e8f0';
     border = '1px solid #cbd5e1';
-    color = '#94a3b8';
+    color = '#64748b';
+    shadow = 'none';
+  } else if (isLockedByOther) {
+    bg = '#fef3c7';
+    border = '1.5px solid #f59e0b';
+    color = '#b45309';
     shadow = 'none';
   }
 
@@ -650,9 +671,9 @@ function SeatButton({ seat, isSelected, isLocking, onClick }) {
       className="cabin-seat-btn"
       title={
         isOccupied
-          ? `${seat.seat_number} - Dolu`
+          ? `${seat.seat_number} - Satılmış (Dolu)`
           : isLockedByOther
-            ? `${seat.seat_number} - Başka bir yolcu tarafından kilitlendi`
+            ? `${seat.seat_number} - Başka bir yolcu tarafından geçici kilitlendi`
             : `${seat.seat_number} (${isBusiness ? 'Business 1,5x' : 'Economy 1,0x'})`
       }
       style={{
@@ -674,12 +695,20 @@ function SeatButton({ seat, isSelected, isLocking, onClick }) {
         padding: 0
       }}
     >
-      <span>{isLocking ? '...' : seat.seat_number}</span>
+      {isLocking ? (
+        <span>...</span>
+      ) : isOccupied ? (
+        <X size={16} strokeWidth={3} />
+      ) : isLockedByOther ? (
+        <Lock size={14} strokeWidth={2.5} />
+      ) : (
+        <span>{seat.seat_number}</span>
+      )}
       <span style={{
         width: '24px',
         height: '3px',
         borderRadius: '2px',
-        backgroundColor: isOccupied || isLockedByOther ? '#cbd5e1' : 'rgba(255,255,255,0.45)',
+        backgroundColor: isOccupied ? '#cbd5e1' : isLockedByOther ? '#f59e0b' : 'rgba(255,255,255,0.45)',
         marginTop: '3px'
       }} />
     </button>
