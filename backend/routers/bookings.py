@@ -102,7 +102,7 @@ def _booking_conflict(seat_id: int, owner: str):
         cursor.execute(
             """
             SELECT fs.status, fs.locked_by_session, (fs.locked_until > now()) AS lock_active,
-                   (f.status IN ('SCHEDULED', 'DELAYED') AND f.departure_time > now()) AS flight_valid
+                   (f.status IN ('SCHEDULED', 'DELAYED') AND f.departure_time > LOCALTIMESTAMP) AS flight_valid
             FROM flight_seats fs
             JOIN flights f ON f.id = fs.flight_id
             WHERE fs.id = %s;
@@ -269,7 +269,7 @@ def cancel_booking(pnr: str = PNR_PARAM, user: User = Depends(get_current_user))
             cursor.execute(
                 """
                 SELECT b.id, b.user_id, b.booking_status, b.seat_id, f.status,
-                       (f.departure_time > now()) AS is_upcoming
+                       (f.departure_time > LOCALTIMESTAMP) AS is_upcoming
                 FROM bookings b
                 JOIN flights f ON f.id = b.flight_id
                 WHERE b.pnr_code = %s

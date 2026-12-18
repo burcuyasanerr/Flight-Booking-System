@@ -7,7 +7,7 @@
 Kalkış-varış noktaları ve tarihlere göre uçuş aranan, koltuk seçimi yapılarak bilet satın alınan seyahat platformu.
 
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-336791?logo=postgresql&logoColor=white)
-![Durum](https://img.shields.io/badge/durum-geliştiriliyor-orange)
+![Durum](https://img.shields.io/badge/durum-tamamlandı-brightgreen)
 
 </div>
 
@@ -54,7 +54,7 @@ Kullanıcı kayıt olup giriş yapar, kalkış-varış havalimanı ve tarih seç
 | PNR sorgulama ve PDF indirme API | ✅ | `backend/` |
 | Bilet satın alma, biletlerim, iptal API | ✅ | `backend/` |
 | Arayüz (giriş/kayıt, arama, koltuk seçimi, satın alma, PNR sorgusu) | ✅ | `frontend/` (tamamı API'ye bağlı, bilet PDF'i indirilebiliyor) |
-| Biletlerim ve bilet iptali ekranı | 🚧 | API hazır, arayüz sayfası yapılıyor |
+| Biletlerim ve bilet iptali ekranı | ✅ | `frontend/` (API'ye bağlı, PDF indirme ve iptal) |
 | Harita görselleştirme | ✅ | `frontend/` (havalimanları ve rotalar API'den) |
 | Koltuk kilitleme (concurrency) | ✅ | `concurrency/` |
 | PNR üretimi ve PDF bilet | ✅ | `ticket_pdf/` |
@@ -193,7 +193,7 @@ Tarayıcıda http://localhost:5173 adresini aç. Veriler backend'den (`http://lo
 | 🎫 Test bileti | PNR **`TK19AB`** · TK-2101 · İstanbul → Ankara · Koltuk 1A · 2175,00 TL |
 | 🛫 Havalimanları | 20 adet: IST, SAW, ESB, ADB, AYT, TZX, DLM, GZT, COV, BJV, ASR, DIY, ERZ, VAN, SZF, KYA, MLX, HTY, NAV, EZS |
 | 🏢 Havayolları | 3 adet: Türk Hava Yolları (TK), Pegasus (PC), AJet (VF) |
-| 📅 Uçuşlar | Haftalık tarife (86 sefer, 76 rota), `seed.sql`'in çalıştırıldığı günden itibaren **30 gün** boyunca her güne uygulanır: günde 54–74, toplam ~1.850 uçuş |
+| 📅 Uçuşlar | Haftalık tarife (86 sefer, 76 rota), `seed.sql`'in çalıştırıldığı günden itibaren **30 gün** boyunca her güne uygulanır: günde 54–74, toplam ~1.860 uçuş |
 | 💺 Koltuklar | Her uçuşta 36 (1–2. sıra Business ×1.5, 3–6. sıra Economy) |
 
 > Önümüzdeki 30 günün her tarihinde uçuş bulunur. Büyük rotalar her gün, küçük rotalar haftanın belirli günlerinde uçar; fiyat güne ve saate göre değişir.
