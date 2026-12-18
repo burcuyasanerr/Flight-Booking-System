@@ -129,6 +129,7 @@ function ErrorBanner({ message }) {
 export default function App() {
   const todayStr = getLocalDateString(0);
   const tomorrowStr = getLocalDateString(1);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const seatSectionRef = useRef(null);
   const passengerFormRef = useRef(null);
@@ -327,6 +328,7 @@ export default function App() {
     setMyBookingsError('');
     try {
       const data = await getMyBookings();
+      setNowMs(Date.now());
       setMyBookings(Array.isArray(data) ? data : []);
     } catch (error) {
       setMyBookingsError(getErrorMessage(error, 'Biletleriniz yüklenemedi.'));
@@ -344,7 +346,10 @@ export default function App() {
       setMyBookingsError('');
       try {
         const data = await getMyBookings();
-        if (active) setMyBookings(Array.isArray(data) ? data : []);
+        if (active) {
+          setNowMs(Date.now());
+          setMyBookings(Array.isArray(data) ? data : []);
+        }
       } catch (error) {
         if (active) setMyBookingsError(getErrorMessage(error, 'Biletleriniz yüklenemedi.'));
       } finally {
@@ -366,6 +371,7 @@ export default function App() {
       setUser(null);
       setMyBookings([]);
       setMyBookingsError('');
+      setActiveTab((prev) => (prev === 'my-bookings' ? 'search' : prev));
       setAuthError('Oturum süreniz doldu. Lütfen tekrar giriş yapınız.');
       setIsAuthOpen(true);
     });
@@ -491,7 +497,7 @@ export default function App() {
   };
 
   const fetchDailyStrip = async (orig, dest, targetDate) => {
-    if (!orig || !dest) {
+    if (!orig || !dest || !targetDate) {
       setDailyPrices([]);
       return;
     }
@@ -849,8 +855,11 @@ export default function App() {
       return 0;
     });
 
-  const minFilteredPrice = filteredAndSortedResults.length > 0
-    ? Math.min(...filteredAndSortedResults.map((f) => Number(f.base_price)))
+  const bookableFlights = filteredAndSortedResults.filter(
+    (f) => f.status !== 'CANCELLED' && f.available_seats > 0
+  );
+  const minFilteredPrice = bookableFlights.length > 0
+    ? Math.min(...bookableFlights.map((f) => Number(f.base_price)))
     : null;
 
   const isRouteMatched = (route) => {
@@ -880,6 +889,7 @@ export default function App() {
     destination === 'SAW';
 
   const stripDates = (() => {
+    if (!departureDate) return [];
     const rawStart = getLocalDateString(-3, departureDate);
     const startDate = rawStart < todayStr ? todayStr : rawStart;
     return Array.from({ length: 7 }, (_, i) => getLocalDateString(i, startDate));
@@ -910,10 +920,24 @@ export default function App() {
           box-shadow: 0 20px 35px -10px rgba(37, 99, 235, 0.18);
           border-color: #93c5fd !important;
         }
+        @media (max-width: 900px) {
+          .skywings-header {
+            padding: 12px 16px !important;
+            height: auto !important;
+            flex-wrap: wrap !important;
+            gap: 10px !important;
+          }
+          .skywings-search-form {
+            grid-template-columns: 1fr !important;
+          }
+          .skywings-pnr-form {
+            grid-template-columns: 1fr !important;
+          }
+        }
       `}</style>
 
       {/* HEADER */}
-      <header style={{ background: 'linear-gradient(90deg, #0b132b 0%, #0f172a 55%, #172554 100%)', color: 'white', padding: '0 40px', height: '76px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.1)', position: 'sticky', top: 0, zIndex: 1000 }}>
+      <header className="skywings-header" style={{ background: 'linear-gradient(90deg, #0b132b 0%, #0f172a 55%, #172554 100%)', color: 'white', padding: '0 40px', height: '76px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.1)', position: 'sticky', top: 0, zIndex: 1000 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer' }} onClick={() => handleTabChange('search')}>
           <div style={{ background: 'linear-gradient(135deg, #2563eb 0%, #38bdf8 100%)', padding: '10px', borderRadius: '12px', display: 'flex', boxShadow: '0 4px 14px rgba(56, 189, 248, 0.35)' }}>
             <Plane size={24} color="white" />
@@ -923,7 +947,7 @@ export default function App() {
             <span style={{ fontSize: '10px', color: '#38bdf8', letterSpacing: '1.8px', fontWeight: '800' }}>UÇAK BİLETİ</span>
           </div>
         </div>
-        <nav style={{ display: 'flex', gap: '8px', height: '100%', alignItems: 'center' }}>
+        <nav style={{ display: 'flex', gap: '8px', height: '100%', alignItems: 'center', flexWrap: 'wrap' }}>
           {[
             { id: 'search', label: 'Uçuş Arama', icon: Search },
             ...(user ? [{ id: 'my-bookings', label: 'Biletlerim', icon: Ticket }] : []),
@@ -1168,12 +1192,15 @@ export default function App() {
             background: 'linear-gradient(135deg, rgba(11, 19, 43, 0.72) 0%, rgba(30, 58, 138, 0.58) 50%, rgba(15, 23, 42, 0.82) 100%), url("https://images.unsplash.com/photo-1436491865332-7a61a109cc05?q=80&w=1920&auto=format&fit=crop")',
             backgroundSize: 'cover',
             backgroundPosition: 'right center',
-            padding: '84px 40px 156px 40px',
+            padding: hasSearched ? '36px 40px 124px 40px' : '84px 40px 156px 40px',
+            transition: 'padding 0.28s ease',
             color: 'white'
           }}>
             <div style={{ maxWidth: '1240px', margin: '0 auto', textAlign: 'center' }}>
-              <h1 style={{ fontSize: '44px', fontWeight: '900', margin: '0 0 14px 0', textShadow: '0 4px 20px rgba(0,0,0,0.45)', letterSpacing: '-0.6px' }}>Gökyüzünde Ayrıcalıklı Yolculuk</h1>
-              <p style={{ fontSize: '17px', color: '#e2e8f0', margin: '0 auto', maxWidth: '660px', textShadow: '0 2px 8px rgba(0,0,0,0.45)' }}>THY, Pegasus ve AJet seferlerini tek ekranda karşılaştırın, uçak kabin planından koltuğunuzu seçip anında e-biletinizi oluşturun.</p>
+              <h1 style={{ fontSize: hasSearched ? '32px' : '44px', fontWeight: '900', margin: '0 0 14px 0', textShadow: '0 4px 20px rgba(0,0,0,0.45)', letterSpacing: '-0.6px', transition: 'font-size 0.28s ease' }}>Gökyüzünde Ayrıcalıklı Yolculuk</h1>
+              {!hasSearched && (
+                <p style={{ fontSize: '17px', color: '#e2e8f0', margin: '0 auto', maxWidth: '660px', textShadow: '0 2px 8px rgba(0,0,0,0.45)' }}>THY, Pegasus ve AJet seferlerini tek ekranda karşılaştırın, uçak kabin planından koltuğunuzu seçip anında e-biletinizi oluşturun.</p>
+              )}
             </div>
           </div>
 
@@ -1362,7 +1389,7 @@ export default function App() {
                   marginBottom: '28px', 
                   border: '1px solid #e2e8f0' 
                 }}>
-                  <form onSubmit={handleSearch} style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr 1fr auto', gap: '12px', alignItems: 'center' }}>
+                  <form className="skywings-search-form" onSubmit={handleSearch} style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr 1fr auto', gap: '12px', alignItems: 'center' }}>
                     <div style={{ backgroundColor: '#f8fafc', padding: '12px 16px', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: '800', color: '#64748b', letterSpacing: '0.5px', marginBottom: '4px' }}>
                         <MapPin size={13} color="#2563eb" /> KALKIŞ NOKTASI
@@ -1491,7 +1518,7 @@ export default function App() {
                     </div>
 
                     {/* 7 GÜNLÜK TARİH FİYAT ŞERİDİ */}
-                    {origin && destination && (
+                    {origin && destination && departureDate && (
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(110px, 1fr))', gap: '10px', marginBottom: '20px', overflowX: 'auto', paddingBottom: '4px' }}>
                         {stripDates.map((dStr) => {
                           const isSelectedDay = dStr === departureDate;
@@ -2069,8 +2096,11 @@ export default function App() {
               <div style={{ display: 'grid', gap: '18px' }}>
                 {myBookings.map((b) => {
                   const statusUpper = String(b.booking_status || '').toUpperCase();
+                  const flightStatusUpper = String(b.flight_status || '').toUpperCase();
                   const isConfirmed = statusUpper === 'CONFIRMED';
                   const isCancelled = statusUpper === 'CANCELLED';
+                  const isPastDeparture = b.departure_time ? new Date(b.departure_time).getTime() <= nowMs : false;
+                  const canCancel = isConfirmed && (flightStatusUpper === 'CANCELLED' || (!isPastDeparture && flightStatusUpper !== 'COMPLETED'));
                   return (
                     <div
                       key={b.pnr_code}
@@ -2123,7 +2153,7 @@ export default function App() {
                         >
                           Bileti İndir (PDF)
                         </a>
-                        {isConfirmed && (
+                        {canCancel && (
                           <button
                             type="button"
                             disabled={cancellingPnr === b.pnr_code}
@@ -2159,7 +2189,7 @@ export default function App() {
           <div style={{ backgroundColor: '#ffffff', padding: '48px', borderRadius: '24px', border: '1px solid #e2e8f0', boxShadow: '0 20px 40px rgba(0,0,0,0.05)' }}>
             <h2 style={{ margin: '0 0 10px 0', fontSize: '26px', fontWeight: '800', color: '#0f172a' }}>PNR Sorgulama</h2>
             <p style={{ color: '#64748b', fontSize: '15px', marginBottom: '32px' }}>Biletinize ait 6 haneli PNR kodunu ve yolcu soyadını girerek uçuş detaylarınızı görüntüleyebilir ve PDF biletinizi indirebilirsiniz.</p>
-            <form onSubmit={handlePnrSearch} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '14px', marginBottom: '32px' }}>
+            <form className="skywings-pnr-form" onSubmit={handlePnrSearch} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '14px', marginBottom: '32px' }}>
               <input 
                 type="text" 
                 required
@@ -2181,6 +2211,41 @@ export default function App() {
                 Sorgula
               </button>
             </form>
+            {!user && (
+              <div style={{
+                backgroundColor: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                borderRadius: '14px',
+                padding: '14px 18px',
+                marginBottom: '24px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '12px',
+                fontSize: '14px',
+                color: '#1e3a8a',
+                fontWeight: '600'
+              }}>
+                <span>Tüm biletlerinizi tek ekranda görmek ve yönetmek için giriş yapabilirsiniz.</span>
+                <button
+                  type="button"
+                  onClick={() => { setAuthError(''); setIsAuthOpen(true); }}
+                  style={{
+                    backgroundColor: '#2563eb',
+                    color: '#ffffff',
+                    border: 'none',
+                    padding: '8px 16px',
+                    borderRadius: '10px',
+                    fontSize: '13px',
+                    fontWeight: '700',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Tüm biletleriniz için Giriş Yapın
+                </button>
+              </div>
+            )}
             {isPnrLoading && <LoadingSpinner text="Rezervasyon sorgulanıyor..." />}
             <ErrorBanner message={pnrError} />
             {pnrResult === 'NOT_FOUND' && (
@@ -2334,9 +2399,21 @@ export default function App() {
           </div>
           <div>
             <h4 style={{ color: 'white', fontSize: '15px', marginBottom: '16px' }}>Hızlı Bağlantılar</h4>
-            <div style={{ display: 'grid', gap: '10px', fontSize: '13px' }}>
-              <span>Uçuş Seferleri</span>
-              <span>PNR Sorgulama</span>
+            <div style={{ display: 'grid', gap: '10px', fontSize: '13px', justifyItems: 'start' }}>
+              <button
+                type="button"
+                onClick={() => { handleTabChange('search'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                style={{ background: 'transparent', border: 'none', color: '#94a3b8', padding: 0, cursor: 'pointer', fontSize: '13px', textAlign: 'left' }}
+              >
+                Uçuş Seferleri
+              </button>
+              <button
+                type="button"
+                onClick={() => { handleTabChange('pnr'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                style={{ background: 'transparent', border: 'none', color: '#94a3b8', padding: 0, cursor: 'pointer', fontSize: '13px', textAlign: 'left' }}
+              >
+                PNR Sorgulama
+              </button>
             </div>
           </div>
           <div>
