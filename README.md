@@ -59,7 +59,7 @@ Kullanıcı kayıt olup giriş yapar, kalkış-varış havalimanı ve tarih seç
 | Koltuk kilitleme (concurrency) | ✅ | `concurrency/` |
 | PNR üretimi ve PDF bilet | ✅ | `ticket_pdf/` |
 | Biletin e-postayla gönderilmesi | ✅ | İsteğe bağlı; `.env` içinde `SMTP_ENABLED=true` ile açılır |
-| Otomatik testler ve CI | ✅ | 110 test, GitHub Actions |
+| Otomatik testler ve CI | ✅ | 112 test, GitHub Actions |
 
 ---
 
