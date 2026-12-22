@@ -179,3 +179,17 @@ alıyorsan `schema.sql` ve `seed.sql`'i tekrar çalıştırman yeterli.
 Testler ve eşzamanlılık simülasyonu için id'si 1–10 olan sabit örnek uçuşlar (TK-2101 vb.)
 her zaman 7, 8 ve 9 gün sonrasındadır; `TK19AB` bileti 1 numaralı uçuştadır. Testler hız için
 tarifeyi 10 güne kurar (`SET seed.days = '10'`).
+
+---
+
+## 🌐 Canlıya Çıkarma (Render)
+
+Site ve API tek serviste, tek adresten yayınlanır. Gerekli dosyalar: `render.yaml`, `Dockerfile`, `backend/serve.py`.
+
+1. [render.com](https://render.com) → GitHub ile giriş.
+2. **New → Blueprint** → bu repo → `main` dalı → **Apply**.
+3. Derleme bitince site `https://<servis-adı>.onrender.com`, API dokümanı aynı adreste `/docs`.
+
+- **Veritabanı** ilk açılışta `schema.sql` + `seed.sql` ile kurulur. Tablolar varsa dokunulmaz, satılan biletler korunur.
+- **Admin şifresi** canlıda `seed.sql`'deki değildir; Render'daki `ADMIN_PASSWORD` değişkenindedir.
+- **Ücretsiz plan sınırları:** 15 dakika kullanılmayan site uyur ve ilk açılış yaklaşık 1 dakika sürer. Veritabanı 30 gün sonra kapanır. SMTP portları kapalı olduğu için e-posta gönderimi çalışmaz.
